@@ -6,8 +6,8 @@ import discord
 from discord.ext import commands
 from dotenv import load_dotenv
 
-import lastfm
 import metadata
+import recommend
 import youtube
 from models import Song
 from player import AUTOPLAY, GuildPlayer, Services
@@ -22,6 +22,7 @@ intents.voice_states = True
 
 bot = commands.Bot(command_prefix='/', intents=intents, help_command=None)
 
+RECOMMENDER_NAMES = {"ytmusic": "YouTube Music", "deezer": "Deezer"}
 QUEUE_DISPLAY_LIMIT = 15   # Discord embeds cap out at 4096 characters
 PLAYLIST_SEED_SCAN = 8     # playlist entries checked when looking for autoplay seeds
 MAX_SEEDS = 3              # tracks used to seed autoplay for albums/playlists
@@ -37,11 +38,11 @@ def make_audio_source(song):
 
 # CLIENTS - tests replace the attributes on `services` with fakes
 http = metadata.Http()
+deezer = metadata.Deezer(http)
 services = Services(
     youtube=youtube.YouTube(),
-    identifier=metadata.Identifier([metadata.Deezer(http), metadata.ITunes(http),
-                                   metadata.MusicBrainz(http)]),
-    lastfm=lastfm.LastFMClient(http),
+    identifier=metadata.Identifier([deezer, metadata.ITunes(http), metadata.MusicBrainz(http)]),
+    recommender=recommend.Recommender(recommend.YTMusicRadio(), fallback=deezer),
     make_source=make_audio_source,
 )
 
@@ -167,7 +168,11 @@ def create_song_embed(player, song, meta=None, show_autoplay_status=False):
         response_text = "✅ Autoplaying from this track" if meta else "❌ Failed to identify artist/track"
         embed.add_field(name="Autoplay", value=response_text, inline=True)
 
-    embed.set_footer(text=f"Requested by {song.requester}" if not from_autoplay else "Provided by last.fm")
+    if from_autoplay:
+        source = song.meta.source if song.meta else ""
+        embed.set_footer(text=f"Provided by {RECOMMENDER_NAMES.get(source, 'autoplay')}")
+    else:
+        embed.set_footer(text=f"Requested by {song.requester}")
     return embed
 
 

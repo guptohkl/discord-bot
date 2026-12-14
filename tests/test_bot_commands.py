@@ -1,7 +1,7 @@
 """Every Discord command, run through the real bot.py with fake Discord objects.
 
 Commands are invoked the way discord.py would (`command.callback(ctx, ...)`),
-against fake Deezer/Last.fm/YouTube and a fake voice connection.
+against fake Deezer/YouTube Music/YouTube and a fake voice connection.
 """
 import pytest
 from discord.ext import commands
@@ -45,8 +45,10 @@ async def test_play_second_song_is_queued_with_position(botmod, ctx):
     assert f["Position in Queue"] == "#1" and f["Estimated Start"] == "3:58"
     assert played_ids(ctx.voice_client) == ["creep_topic"]
     assert player_of(botmod, ctx).queue[0].url.endswith("humble_audio")
-    # autoplay now follows the most recent song (Kendrick -> similar-artist fallback)
-    assert {s.meta.artist for s in player_of(botmod, ctx).autoplay_queue} <= {"Kendrick Lamar", "Radiohead"}
+    # autoplay now follows the most recent song (HUMBLE. has no YT Music radio -> Deezer artist radio)
+    queue = player_of(botmod, ctx).autoplay_queue
+    assert queue and {s.meta.source for s in queue} == {"deezer"}
+    assert {s.meta.artist for s in queue} <= {"Kendrick Lamar", "A$AP Rocky"}
 
 
 async def test_play_typo_is_recovered_through_youtube(botmod, ctx):
@@ -125,7 +127,7 @@ async def test_autoplay_announces_itself_when_it_starts(botmod, ctx):
     ctx.voice_client.finish()
     await settle()
     embed = ctx.last
-    assert embed.title == "Autoplaying Next Song" and embed.footer.text == "Provided by last.fm"
+    assert embed.title == "Autoplaying Next Song" and embed.footer.text == "Provided by YouTube Music"
     assert "Track Info" in fields(embed)
 
 
@@ -365,3 +367,23 @@ async def test_album_mixtape_plays_through_musicbrainz_fallback(botmod, ctx):
         ctx.voice_client.finish()
         await settle()
     assert played_ids(ctx.voice_client) == ["tuna", "wynn", "hookers"]
+
+
+
+
+async def test_autoplay_plays_youtube_music_picks_without_searching(botmod, ctx, yt_backend):
+    await run(botmod, "play", ctx, search="radiohead creep")
+    searches = [q for q, flat in yt_backend.calls if q.startswith("ytsearch")]
+    assert len(searches) == 1                       # only the /play search itself
+    assert {s.url.rsplit("=", 1)[1] for s in player_of(botmod, ctx).autoplay_queue} <= \
+        {"karma", "nosurprises", "liveforever", "brightside"}
+
+
+async def test_autoplay_keeps_going_when_youtube_music_is_down(botmod, ctx, ytmusic):
+    ytmusic.down = True
+    await run(botmod, "play", ctx, search="radiohead creep")
+    assert fields(ctx.embeds[0])["Autoplay"].startswith("✅")
+    assert len(player_of(botmod, ctx).autoplay_queue) == 2
+    ctx.voice_client.finish()
+    await settle()
+    assert ctx.last.title == "Autoplaying Next Song" and ctx.last.footer.text == "Provided by Deezer"

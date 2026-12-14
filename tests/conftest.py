@@ -1,4 +1,4 @@
-"""Fakes for everything external: Deezer, iTunes, Last.fm, YouTube, Discord voice.
+"""Fakes for everything external: Deezer, iTunes, MusicBrainz, YouTube, YouTube Music, Discord voice.
 
 The fakes answer in the same JSON / yt-dlp shapes the real services use, so
 the parsing code is exercised too. Nothing in tests/ (outside tests/live)
@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import matching  # noqa: E402
 import metadata  # noqa: E402
-import lastfm  # noqa: E402
+import recommend  # noqa: E402
 import youtube  # noqa: E402
 from player import GuildPlayer, Services  # noqa: E402
 
@@ -74,16 +74,28 @@ MB_ALBUMS = [
      [("Pouches of Tuna", 203000), ("Steve Wynn", 152000), ("Hookers at the Point", 251000)]),
 ]
 
-SIMILAR = {  # Last.fm track.getsimilar, keyed by normalised "artist|title"
-    "radiohead|creep": [("Radiohead", "Karma Police"), ("Radiohead", "No Surprises"),
-                        ("Oasis", "Live Forever"), ("The Killers", "Mr. Brightside")],
-    "radiohead|karma police": [("Radiohead", "Creep"), ("Radiohead", "Paranoid Android"),
-                               ("Queen", "Bohemian Rhapsody")],
-    "radiohead|no surprises": [("Radiohead", "Creep"), ("Tame Impala", "The Less I Know The Better")],
-    "rick astley|never gonna give you up": [("Madonna", "Vogue"), ("Madonna", "Like a Prayer")],
-    "the killers|mr brightside": [("AC/DC", "Thunderstruck")],
+# Deezer artist radio (the backup): artist -> artists whose CATALOG tracks it plays
+DEEZER_RADIO = {"radiohead": ["Radiohead", "Oasis", "Queen"], "kendrick lamar": ["Kendrick Lamar", "A$AP Rocky"]}
+ARTISTS = sorted({t[0] for t in CATALOG})          # Deezer artist id = index here
+
+# YouTube Music: songs it knows (artist, title) -> video id in VIDEOS, and each
+# song's radio queue. HUMBLE. is findable but has no radio (forces the backup).
+YTM_SONGS = {
+    ("Radiohead", "Creep"): "creep_topic", ("Radiohead", "Karma Police"): "karma",
+    ("Radiohead", "No Surprises"): "nosurprises", ("Radiohead", "Paranoid Android"): "paranoid",
+    ("Oasis", "Live Forever"): "liveforever", ("The Killers", "Mr. Brightside"): "brightside",
+    ("Queen", "Bohemian Rhapsody"): "bohemian", ("Tame Impala", "The Less I Know The Better"): "tame",
+    ("Madonna", "Vogue"): "vogue", ("Madonna", "Like a Prayer"): "prayer", ("AC/DC", "Thunderstruck"): "thunder",
+    ("Rick Astley", "Never Gonna Give You Up"): "rick", ("Kendrick Lamar", "HUMBLE."): "humble_audio",
 }
-SIMILAR_ARTISTS = {"kendrick lamar": ["Radiohead"]}
+YTM_RADIO = {
+    "creep_topic": ["karma", "nosurprises", "liveforever", "brightside"],
+    "karma": ["creep_topic", "paranoid", "bohemian"],
+    "nosurprises": ["creep_topic", "tame"],
+    "rick": ["vogue", "prayer"],                 # "vogue" comes back as a music video with an audio counterpart
+    "brightside": ["thunder"],
+}
+YTM_COUNTERPARTS = {"vogue": "vogue_audio"}
 
 
 def _matches_all_terms(query, *fields):
@@ -126,8 +138,6 @@ class FakeHttp:
             if self.itunes_down:
                 raise ConnectionError("itunes unreachable")
             return self._itunes(url, params)
-        if "audioscrobbler" in url:
-            return self._lastfm(params)
         raise AssertionError(f"unexpected URL {url}")
 
     # -- Deezer --------------------------------------------------------------
@@ -138,6 +148,14 @@ class FakeHttp:
             hits = [(i, t) for i, t in enumerate(CATALOG) if _matches_all_terms(params["q"], t[0], t[1], t[2])]
             hits.sort(key=lambda h: h[1][4] if self.deezer_least_popular_first else -h[1][4])
             return {"data": [self._deezer_track(i, t) for i, t in hits[: params.get("limit", 25)]]}
+        if url.endswith("/search/artist"):
+            q = matching.normalize(params["q"])
+            return {"data": [{"id": i, "name": n} for i, n in enumerate(ARTISTS)
+                             if q in matching.normalize(n)]}
+        if "/artist/" in url and url.endswith("/radio"):
+            name = ARTISTS[int(url.split("/")[-2])]
+            plays = DEEZER_RADIO.get(matching.normalize(name), [])
+            return {"data": [self._deezer_track(i, t) for i, t in enumerate(CATALOG) if t[0] in plays]}
         if url.endswith("/search/album"):
             hits = [a for a in ALBUMS if _matches_all_terms(params["q"], a[1], a[2])]
             return {"data": [{"id": a[0], "title": a[2], "nb_tracks": len(a[4]), "record_type": a[3],
@@ -198,23 +216,6 @@ class FakeHttp:
                              "trackTimeMillis": t[3] * 1000, "trackExplicitness": "notExplicit"}
                             for t in hits]}
 
-    # -- Last.fm -------------------------------------------------------------
-    def _lastfm(self, params):
-        method = params["method"]
-        if method == "track.getsimilar":
-            key = f"{matching.normalize(params['artist'])}|{matching.normalize(params['track'])}"
-            if key not in SIMILAR:
-                return {"error": 6, "message": "Track not found"}
-            rows = [{"name": t, "artist": {"name": a}, "duration": 0} for a, t in SIMILAR[key]]
-            return {"similartracks": {"track": rows}}
-        if method == "artist.getsimilar":
-            names = SIMILAR_ARTISTS.get(matching.normalize(params["artist"]), [])
-            return {"similarartists": {"artist": [{"name": n} for n in names]}}
-        if method == "artist.gettoptracks":
-            rows = [{"name": t[1], "artist": {"name": t[0]}} for t in CATALOG
-                    if matching.normalize(t[0]) == matching.normalize(params["artist"])]
-            return {"toptracks": {"track": rows}}
-        raise AssertionError(method)
 
 
 # --------------------------------------------------------------------------
@@ -257,6 +258,7 @@ VIDEOS = [
     v("tuna", "Action Bronson - Pouches of Tuna (feat. Roc Marciano)", "Fool's Gold", 203),
     v("wynn", "Steve Wynn", "Action Bronson - Topic", 152),
     v("hookers", "Action Bronson & Party Supplies - Hookers at the Point", "UploaderX", 250),
+    v("vogue_audio", "Vogue", "Madonna - Topic", 316),
     v("tame", "Tame Impala - The Less I Know The Better (Official Audio)", "Tame Impala", 216),
 ]
 PLAYLISTS = {
@@ -307,6 +309,57 @@ class FakeYouTubeBackend:
     def _flat(self, vid):
         return {"id": vid["id"], "url": self._url(vid["id"]), "title": vid["title"],
                 "channel": vid["channel"], "duration": vid["duration"], "ie_key": "Youtube"}
+
+
+# --------------------------------------------------------------------------
+# Fake ytmusicapi.YTMusic: same method names and result shapes as the library
+# --------------------------------------------------------------------------
+def _mmss(seconds):
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+class FakeYTMusic:
+    def __init__(self):
+        self.calls = []
+        self.down = False
+
+    def _check(self, name, *args, **kwargs):
+        self.calls.append((name, args, kwargs))
+        if self.down:
+            raise Exception("YouTube Music is unreachable")
+
+    def search(self, query, filter=None, limit=20):
+        self._check("search", query, filter=filter, limit=limit)
+        assert filter == "songs"
+        out = []
+        for (artist, title), vid in YTM_SONGS.items():
+            if _matches_all_terms(query, artist, title):
+                d = next(x for x in VIDEOS if x["id"] == vid)["duration"]
+                out.append({"videoId": vid, "title": title, "resultType": "song",
+                            "artists": [{"name": artist, "id": "UC" + vid}],
+                            "duration": _mmss(d), "duration_seconds": d})
+        return out[:limit]
+
+    def get_watch_playlist(self, videoId=None, limit=25, **kwargs):
+        self._check("get_watch_playlist", videoId=videoId, limit=limit)
+        names = {vid: at for at, vid in YTM_SONGS.items()}
+
+        def entry(vid):
+            artist, title = names[vid]
+            video = next(x for x in VIDEOS if x["id"] == vid)
+            track = {"videoId": vid, "title": title, "length": _mmss(video["duration"]),
+                     "artists": [{"name": artist, "id": "UC" + vid}], "album": {"name": "x", "id": "y"},
+                     "videoType": "MUSIC_VIDEO_TYPE_ATV"}
+            if vid in YTM_COUNTERPARTS:
+                audio = YTM_COUNTERPARTS[vid]
+                adur = next(x for x in VIDEOS if x["id"] == audio)["duration"]
+                track["videoType"] = "MUSIC_VIDEO_TYPE_OMV"
+                track["counterpart"] = {**track, "videoId": audio, "length": _mmss(adur),
+                                        "videoType": "MUSIC_VIDEO_TYPE_ATV"}
+            return track
+
+        tracks = [entry(videoId)] + [entry(v) for v in YTM_RADIO.get(videoId, [])]
+        return {"tracks": tracks[:limit], "playlistId": "RDAMVM" + videoId, "lyrics": None}
 
 
 # --------------------------------------------------------------------------
@@ -416,12 +469,18 @@ def yt_backend():
 
 
 @pytest.fixture
-def services(http, yt_backend):
+def ytmusic():
+    return FakeYTMusic()
+
+
+@pytest.fixture
+def services(http, yt_backend, ytmusic):
     return Services(
         youtube=youtube.YouTube(extract=yt_backend),
         identifier=metadata.Identifier([metadata.Deezer(http), metadata.ITunes(http),
                                         metadata.MusicBrainz(http)]),
-        lastfm=lastfm.LastFMClient(http, api_key="test"),
+        recommender=recommend.Recommender(recommend.YTMusicRadio(client=ytmusic),
+                                          fallback=metadata.Deezer(http)),
         make_source=lambda song: song.stream_url,
     )
 

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 import matching
-from models import Song, TrackMeta
+from models import Candidate, Song, TrackMeta
 from youtube import pick_best
 
 AUTOPLAY = "Autoplay"
@@ -23,7 +23,7 @@ MAX_FILL_ATTEMPTS = 12       # YouTube lookups per refill before giving up
 class Services:
     youtube: Any
     identifier: Any
-    lastfm: Any
+    recommender: Any
     make_source: Callable[[Song], Any]
 
 
@@ -257,7 +257,7 @@ class GuildPlayer:
                 seeds = self._take_seeds()
                 if not seeds:
                     break
-                recs = await self.services.lastfm.recommendations(
+                recs = await self.services.recommender.recommendations(
                     seeds, limit=25, exclude=self._exclude_keys())
                 if gen != self._gen:
                     return False
@@ -270,11 +270,16 @@ class GuildPlayer:
             if self._key(rec) in self._exclude_keys():
                 continue
             attempts += 1
-            try:
-                cand = await self.services.youtube.find(rec)
-            except Exception as e:
-                print(f"[player] autoplay lookup failed for {rec}: {e!r}")
-                cand = None
+            if rec.video_id:
+                # YouTube Music already said which video this is: no search needed.
+                cand = Candidate(url=f"https://www.youtube.com/watch?v={rec.video_id}",
+                                 title=str(rec), duration=rec.duration)
+            else:
+                try:
+                    cand = await self.services.youtube.find(rec)
+                except Exception as e:
+                    print(f"[player] autoplay lookup failed for {rec}: {e!r}")
+                    cand = None
             if gen != self._gen:
                 return False
             if seed_gen != self._seed_gen or not cand:

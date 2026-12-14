@@ -2,8 +2,8 @@
 
     docker compose run --rm discord-music-bot python -m pytest --live tests/live -v
 
-These confirm what the offline tests cannot: that Deezer / iTunes / Last.fm /
-YouTube still answer in the shapes the bot expects, and that a real stream
+These confirm what the offline tests cannot: that Deezer / iTunes / MusicBrainz /
+YouTube Music / YouTube still answer in the shapes the bot expects, and that a real stream
 plays through ffmpeg. No Discord connection is made.
 """
 import os
@@ -13,9 +13,9 @@ import subprocess
 import pytest
 from dotenv import load_dotenv
 
-import lastfm
 import matching
 import metadata
+import recommend
 import youtube
 from models import Song, TrackMeta
 
@@ -143,27 +143,52 @@ async def test_mixtape_tracks_are_on_youtube(identifier, yt):
     assert found >= 3
 
 
-# ------------------------------------------------------------------ Last.fm
-needs_lastfm = pytest.mark.skipif(not os.getenv("LASTFM_API_KEY"), reason="LASTFM_API_KEY not set")
+# ------------------------------------------------- autoplay recommendations
+@pytest.fixture
+def ytm_radio():
+    return recommend.YTMusicRadio()
 
 
-@needs_lastfm
-async def test_lastfm_similar_tracks(http):
-    recs = await lastfm.LastFMClient(http).recommendations([TrackMeta("Radiohead", "Creep")])
-    assert len(recs) >= 10 and all(r.artist and r.title for r in recs)
+@pytest.mark.parametrize("artist, title", [
+    ("Radiohead", "Creep"), ("Kendrick Lamar", "Money Trees"), ("Action Bronson", "Baby Blue"),
+])
+async def test_youtube_music_radio(ytm_radio, artist, title):
+    """The main source: song-to-song radio, every pick with a playable video."""
+    recs = await ytm_radio.radio(TrackMeta(artist, title))
+    print(f"\n  {artist} - {title}:")
+    for r in recs[:8]:
+        print(f"    {r}  [{r.duration}s]  https://youtu.be/{r.video_id}")
+    assert len(recs) >= 10, f"only {len(recs)} picks"
+    assert all(r.video_id and r.artist and r.title for r in recs)
+    assert sum(1 for r in recs if r.duration) >= len(recs) * 0.8, "lengths missing"
+    assert matching.track_key(artist, title) not in {matching.track_key(r.artist, r.title) for r in recs}
 
 
-@needs_lastfm
-async def test_lastfm_artist_fallback(http):
-    recs = await lastfm.LastFMClient(http).recommendations(
-        [TrackMeta("Radiohead", "Definitely Not A Real Song 12345")])
-    assert len(recs) >= 10
+async def test_youtube_music_finds_the_right_song(ytm_radio):
+    vid = await ytm_radio.find_video_id(TrackMeta("Radiohead", "Creep"))
+    assert vid, "Radiohead - Creep not found on YouTube Music"
 
 
-@needs_lastfm
-async def test_lastfm_multiple_seeds(http):
+async def test_youtube_music_picks_are_playable(ytm_radio, yt):
+    """The bot plays radio picks by video ID without searching; check one resolves."""
+    recs = await ytm_radio.radio(TrackMeta("Radiohead", "Creep"))
+    song = Song(title=str(recs[0]), url=f"https://www.youtube.com/watch?v={recs[0].video_id}")
+    await yt.resolve(song)
+    assert song.stream_is_fresh()
+
+
+async def test_deezer_artist_radio(http):
+    """The backup source. Needs no key."""
+    recs = await metadata.Deezer(http).artist_radio("Radiohead")
+    artists = {r.artist for r in recs}
+    print(f"\n  {len(recs)} tracks from {sorted(artists)}")
+    assert len(recs) >= 10 and len(artists) >= 3
+
+
+async def test_recommender_end_to_end(http):
+    rec = recommend.Recommender(recommend.YTMusicRadio(), fallback=metadata.Deezer(http))
     seeds = [TrackMeta("Kendrick Lamar", "Money Trees"), TrackMeta("Kendrick Lamar", "Swimming Pools (Drank)")]
-    recs = await lastfm.LastFMClient(http).recommendations(seeds)
+    recs = await rec.recommendations(seeds)
     keys = [matching.track_key(r.artist, r.title) for r in recs]
     assert len(recs) >= 10 and len(keys) == len(set(keys))
 

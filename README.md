@@ -11,10 +11,10 @@ Commands are unchanged, plus one new one (`/album`). Everything behind them was 
 | `metadata.py` | Song / album / video recognition (Deezer, iTunes fallback, MusicBrainz for mixtapes). Replaces `musicbrainz.py`. |
 | `matching.py` | The text-matching rules. Pure functions, no network. |
 | `youtube.py` | yt-dlp calls and the "which upload do we play" scoring. |
-| `lastfm.py` | Recommendations (now async). |
+| `recommend.py` | Autoplay recommendations: YouTube Music radio, Deezer artist radio as backup. Replaced `lastfm.py`. |
 | `models.py` | `Song`, `TrackMeta`, etc. |
 | `diagnose.py` | Command-line tool: shows what the bot would do for an input. |
-| `tests/` | 181 offline tests. `tests/live/` holds 38 checks against the real services. |
+| `tests/` | 191 offline tests. `tests/live/` holds 42 checks against the real services. |
 
 Delete `musicbrainz.py` (the old client). The `MUSICBRAINZ_*` variables in `.env` are still used: they identify the bot to MusicBrainz, which is now the mixtape fallback for `/album`.
 
@@ -66,19 +66,23 @@ For a link, the bot tries in order:
 
 Videos over 15 minutes, non-music categories with weak matches, and anything unconfirmed are treated as "not a song": they play, with no autoplay. For playlists, the first 8 entries are checked and up to 3 identified songs seed autoplay.
 
-### 5. Autoplay / Last.fm
+### 5. Autoplay recommendations
 
-- Lookups go by artist + title with Last.fm autocorrect. The old code refused to autoplay without a MusicBrainz ID, and those IDs rarely matched Last.fm anyway.
-- Because recognition now succeeds far more often, the weaker similar-artist fallback is hit less. It is still there.
+Last.fm was dropped in December 2026: holding a Last.fm API key now requires a paid Pro subscription. Recommendations now come from two sources, neither of which needs a key:
+
+- **YouTube Music radio (main).** The "up next" queue YouTube Music builds when you press play on a song, fetched with the open-source `ytmusicapi` library. It works song to song, like Last.fm did. Every pick arrives with its YouTube video, so autoplay plays it directly instead of searching YouTube, which is faster and cannot land on the wrong upload. When a pick is a music video and YouTube Music has the plain audio version attached, the audio version is used.
+- **Deezer artist radio (backup).** Used for a seed only when YouTube Music returns nothing for it (an outage, or a song it can't find). Deezer's own mix of the artist and similar artists: looser, because it works from the artist rather than the song.
+- `ytmusicapi` is unofficial, like yt-dlp, and can break when YouTube changes something. Deezer covers the gap, and a `pip install --upgrade ytmusicapi` usually fixes it.
 - Albums and playlists seed from up to 3 tracks, interleaved.
 - Autoplay never repeats a song already played this session or sitting in the queue.
 - When the 25 recommendations run out, it reseeds from the last song played instead of going silent.
+- The autoplay embed footer says which source the song came from.
 
 ## Other fixes
 
 - **Expired stream URLs.** Stream URLs are fetched right before a song plays (and the next song is prefetched), not at queue time. Long queues and playlists no longer die hours in.
 - **Playlists queue quickly.** Entries are listed without fully extracting each video (the old code extracted every one up front). Capped at 200 entries.
-- **Nothing blocks the event loop.** Last.fm and recognition calls are async; the old `requests` calls froze the bot while waiting.
+- **Nothing blocks the event loop.** Recommendation and recognition calls are async; the old `requests` calls froze the bot while waiting.
 - **`/shuffle`, `/remove`, `/bump` error messages** had a trailing comma that turned the text into a tuple.
 - **`/skip` into autoplay** no longer posts the next song twice.
 - **`/queue`** caps the list at 15 so big queues do not exceed Discord's embed limit.
@@ -104,7 +108,7 @@ Rebuilds the image. Needed because the Python dependencies changed (MusicBrainz 
 ```
 docker compose run --rm discord-music-bot python -m pytest
 ```
-Runs the offline tests inside the new image, in a throwaway container (`--rm` deletes it afterwards). The bot is not started. Expect `181 passed, 38 skipped`.
+Runs the offline tests inside the new image, in a throwaway container (`--rm` deletes it afterwards). The bot is not started. Expect `191 passed, 42 skipped`.
 
 ```
 docker compose run --rm discord-music-bot python -m pytest --live tests/live -v
@@ -118,9 +122,9 @@ Starts the bot.
 
 ## Tests
 
-**Offline (`python -m pytest`)** - 181 tests, about a second, no network, no token. Deezer, iTunes, Last.fm, YouTube and the Discord voice connection are replaced with fakes that answer in the real response shapes. Covers every command end to end, the matching rules, autoplay, album playback order, stream refresh, failure handling and the fallbacks.
+**Offline (`python -m pytest`)** - 191 tests, about a second, no network, no token. Deezer, iTunes, MusicBrainz, YouTube Music, YouTube and the Discord voice connection are replaced with fakes that answer in the real response shapes. Covers every command end to end, the matching rules, autoplay, album playback order, stream refresh, failure handling and the fallbacks.
 
-**Live (`--live tests/live`)** - 38 checks against the real services: recognition of 13 messy song queries and 5 albums, each provider on its own, Last.fm, YouTube search shape, that the picked video is within 15 seconds of the real track length, link and playlist handling, and decoding 3 seconds of a real stream through ffmpeg. I could not run these from where the code was written (no access to those services), so **this is the run that matters**. If any fail, send me the output.
+**Live (`--live tests/live`)** - 42 checks against the real services: recognition of 13 messy song queries and 5 albums, each provider on its own, YouTube Music radio and Deezer artist radio, YouTube search shape, that the picked video is within 15 seconds of the real track length, link and playlist handling, and decoding 3 seconds of a real stream through ffmpeg. I could not run these from where the code was written (no access to those services), so **this is the run that matters**. If any fail, send me the output.
 
 **Diagnose** - when the bot picks something odd:
 
@@ -128,8 +132,9 @@ Starts the bot.
 docker compose run --rm discord-music-bot python diagnose.py play "creep radiohead"
 docker compose run --rm discord-music-bot python diagnose.py album "good kid maad city"
 docker compose run --rm discord-music-bot python diagnose.py link "https://www.youtube.com/watch?v=..."
+docker compose run --rm discord-music-bot python diagnose.py recs "radiohead creep"
 ```
-Prints the identification, every YouTube candidate with its score, the pick, and the recommendations.
+Prints the identification, every YouTube candidate with its score, the pick, and the recommendations. `recs` shows the autoplay picks from YouTube Music radio and from the Deezer backup side by side, with links.
 
 **In Discord** - the one part that cannot be automated (real voice):
 

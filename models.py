@@ -17,9 +17,10 @@ class TrackMeta:
     title: str
     album: str | None = None
     duration: int | None = None      # seconds
-    source: str = ""                 # deezer / itunes / lastfm / youtube
+    source: str = ""                 # deezer / itunes / musicbrainz / ytmusic / youtube
     popularity: int | None = None
     explicit: bool | None = None
+    video_id: str | None = None      # known YouTube video (YouTube Music recommendations)
 
     def __str__(self):
         return f"{self.artist} - {self.title}"

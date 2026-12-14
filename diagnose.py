@@ -4,9 +4,10 @@
     python diagnose.py album "good kid maad city"
     python diagnose.py link  "https://www.youtube.com/watch?v=..."
     python diagnose.py raw   "dark side of the moon"     (what the catalogs return, scored)
+    python diagnose.py recs  "radiohead creep"           (autoplay picks from each source)
 
 Prints the identification, every YouTube candidate with its score, the pick,
-and the first Last.fm recommendations. Paste the output when something picks
+and the first autoplay recommendations. Paste the output when something picks
 the wrong song.
 """
 import asyncio
@@ -14,8 +15,8 @@ import sys
 
 from dotenv import load_dotenv
 
-import lastfm
 import metadata
+import recommend
 import youtube
 from models import Candidate
 
@@ -31,16 +32,16 @@ def show_candidates(cands, meta=None, query=None):
 
 async def show_recs(lf, seeds):
     recs = await lf.recommendations(seeds)
-    print(f"\nLast.fm recommendations ({len(recs)}):")
+    print(f"\nAutoplay recommendations ({len(recs)}):")
     for r in recs[:10]:
-        print(f"     {r}")
+        print(f"     {r}  [{r.source}]")
 
 
 async def main(mode, text):
     http = metadata.Http()
     ident = metadata.Identifier([metadata.Deezer(http), metadata.ITunes(http),
                                    metadata.MusicBrainz(http)])
-    yt, lf = youtube.YouTube(), lastfm.LastFMClient(http)
+    yt, lf = youtube.YouTube(), recommend.Recommender(recommend.YTMusicRadio(), fallback=ident.providers[0])
     try:
         if mode == "play":
             meta = await ident.identify_track(text)
@@ -77,6 +78,24 @@ async def main(mode, text):
                     c = Candidate.from_entry(entry)
                     meta = await ident.identify_video(entry)
                     print(f"  [{c.duration}s] {c.title} | {c.channel}  ->  {meta or 'not a song'}")
+        elif mode == "recs":
+            meta = await ident.identify_track(text)
+            if not meta:
+                print("\nIdentified: nothing (autoplay would not start from this)")
+                return
+            print(f"\nIdentified: {meta}")
+            ytm = lf.primary
+            vid = await ytm.find_video_id(meta)
+            print(f"\nYouTube Music song: {f'https://music.youtube.com/watch?v={vid}' if vid else 'NOT FOUND'}")
+            if vid:
+                picks = await ytm.radio(meta)
+                print(f"YouTube Music radio ({len(picks)}) - the main source:")
+                for r in picks:
+                    print(f"     {r}  [{r.duration}s]  https://youtu.be/{r.video_id}")
+            picks = await lf.fallback.artist_radio(meta.artist)
+            print(f"\nDeezer artist radio ({len(picks)}) - the backup:")
+            for r in picks[:15]:
+                print(f"     {r}  [{r.duration}s]")
         elif mode == "raw":
             import matching
             for provider in ident.providers:

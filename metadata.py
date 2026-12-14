@@ -90,6 +90,22 @@ class Deezer:
                          record_type=d.get("record_type") or "album", source="deezer")
                 for d in rows if d.get("id") and d.get("title")]
 
+    async def artist_radio(self, artist, limit=25):
+        """Deezer's own "radio" mix for an artist: their tracks and similar artists'.
+
+        The autoplay backup when YouTube Music radio returns nothing. It works
+        from the artist rather than the song, so it is looser, but needs no key.
+        """
+        wanted = matching.content_tokens(artist)
+        hits = await self._get("/search/artist", q=artist, limit=5)
+        match = next((a for a in hits if a.get("id") and
+                      matching.coverage(wanted, matching.content_tokens(a.get("name"))) >= 0.99 and
+                      matching.coverage(matching.content_tokens(a.get("name")), wanted) >= 0.99), None)
+        if not match:
+            return []
+        rows = await self._get(f"/artist/{match['id']}/radio", limit=limit)
+        return [self._track(d) for d in rows if d.get("title") and d.get("artist")][:limit]
+
     async def album_tracks(self, ref):
         rows = await self._get(f"/album/{ref.id}/tracks", limit=200)
         rows.sort(key=lambda d: (d.get("disk_number") or 1, d.get("track_position") or 0))
