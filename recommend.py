@@ -86,14 +86,21 @@ class YTMusicRadio:
 
     # -- radio ------------------------------------------------------------------
     async def find_video_id(self, seed: TrackMeta) -> str | None:
-        """The YouTube Music song entry for a track we identified elsewhere."""
+        """Where to start the radio for a track identified elsewhere.
+
+        1. A video YouTube Music already gave us for it.
+        2. YouTube Music's own entry for the song, looked up by name.
+        3. The YouTube video the bot is playing for it. Catches songs pulled
+           from streaming services (no YouTube Music entry) that are still
+           on YouTube, e.g. J. Cole's "7 Minute Drill".
+        """
         if seed.video_id:
             return seed.video_id
         songs = await self.search_tracks(f"{seed.artist} {seed.title}", limit=5)
         for _, ms, item in matching.rank(f"{seed.artist} {seed.title}", songs):
             if ms.title_cov >= 0.99 and ms.artist_cov > 0:
                 return item.video_id
-        return None
+        return seed.seed_video_id
 
     async def radio(self, seed: TrackMeta, limit=25) -> list[TrackMeta]:
         video_id = await self.find_video_id(seed)

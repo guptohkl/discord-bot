@@ -110,6 +110,14 @@ YTM_UGC_RADIO = {
         ("csonka_reupload", "dsadkin", "Action Bronson - Larry Csonka", "MUSIC_VIDEO_TYPE_UGC"),
         ("creep_acoustic_atv", "Radiohead", "Creep - Acoustic", "MUSIC_VIDEO_TYPE_ATV"),
     ],
+    # Money Trees plays the role of J. Cole's "7 Minute Drill" (seen live): in the
+    # catalogs, NOT findable on YouTube Music by name, but its YouTube video has a radio.
+    "moneytrees": [
+        ("moneytrees", "Kendrick Lamar - Topic", "Money Trees", "MUSIC_VIDEO_TYPE_UGC"),
+        ("tame", "Tame Impala", "The Less I Know The Better", "MUSIC_VIDEO_TYPE_ATV"),
+        ("brightside", "The Killers", "Mr. Brightside", "MUSIC_VIDEO_TYPE_ATV"),
+        ("liveforever", "Oasis", "Live Forever", "MUSIC_VIDEO_TYPE_ATV"),
+    ],
 }
 # MusicBrainz recordings (the last-resort check for YouTube titles): artist, title, ms
 MB_RECORDINGS = [("Action Bronson", "Heel Toe", 245000), ("Action Bronson", "Larry Csonka", 204000)]
@@ -380,6 +388,10 @@ class FakeYTMusic:
                                "artists": [{"name": credited, "id": "UC" + vid}]})
             return {"tracks": tracks[:limit], "playlistId": "RDAMVM" + videoId, "lyrics": None}
         names = {vid: at for at, vid in YTM_SONGS.items()}
+        if videoId not in names:
+            # A real video with nothing useful in its radio (only itself).
+            assert any(x["id"] == videoId for x in VIDEOS), f"no such video {videoId!r}"
+            return {"tracks": [], "playlistId": "RDAMVM" + videoId, "lyrics": None}
 
         def entry(vid):
             artist, title = names[vid]

@@ -15,7 +15,7 @@ Commands are unchanged, plus one new one (`/album`). Everything behind them was 
 | `recommend.py` | YouTube Music (autoplay radio, and song recognition), Deezer artist radio as backup. Replaced `lastfm.py`. |
 | `models.py` | `Song`, `TrackMeta`, etc. |
 | `diagnose.py` | Command-line tool: shows what the bot would do for an input. |
-| `tests/` | 215 offline tests. `tests/live/` holds 45 checks against the real services. |
+| `tests/` | 222 offline tests. `tests/live/` holds 46 checks against the real services. |
 
 Delete `musicbrainz.py` (the old client). The `MUSICBRAINZ_*` variables in `.env` are still used: they identify the bot to MusicBrainz, which is now the mixtape fallback for `/album`.
 
@@ -72,6 +72,7 @@ Videos over 15 minutes, non-music categories with weak matches, and anything unc
 Last.fm was dropped in December 2026: holding a Last.fm API key now requires a paid Pro subscription. Recommendations now come from two sources, neither of which needs a key:
 
 - **YouTube Music radio (main).** The "up next" queue YouTube Music builds when you press play on a song, fetched with the open-source `ytmusicapi` library. It works song to song, like Last.fm did. Every pick arrives with its YouTube video, so autoplay plays it directly instead of searching YouTube, which is faster and cannot land on the wrong upload. When a pick is a music video and YouTube Music has the plain audio version attached, the audio version is used.
+- **Where the radio starts.** YouTube Music's own entry for the song if it has one; otherwise the YouTube video the bot is playing for it. That second option covers songs pulled from streaming services but still on YouTube (J. Cole's "7 Minute Drill": iTunes still knows it, YouTube Music doesn't list it).
 - **Deezer artist radio (backup).** Used for a seed only when YouTube Music returns nothing for it (an outage, or a song it can't find). Deezer's own mix of the artist and similar artists: looser, because it works from the artist rather than the song.
 - `ytmusicapi` is unofficial, like yt-dlp, and can break when YouTube changes something. Deezer covers the gap, and a `pip install --upgrade ytmusicapi` usually fixes it.
 - Albums and playlists seed from up to 3 tracks, interleaved.
@@ -112,7 +113,7 @@ Rebuilds the image. Needed because the Python dependencies changed (MusicBrainz 
 ```
 docker compose run --rm discord-music-bot python -m pytest
 ```
-Runs the offline tests inside the new image, in a throwaway container (`--rm` deletes it afterwards). The bot is not started. Expect `215 passed, 45 skipped`.
+Runs the offline tests inside the new image, in a throwaway container (`--rm` deletes it afterwards). The bot is not started. Expect `222 passed, 46 skipped`.
 
 ```
 docker compose run --rm discord-music-bot python -m pytest --live tests/live -v
@@ -126,9 +127,9 @@ Starts the bot.
 
 ## Tests
 
-**Offline (`python -m pytest`)** - 215 tests, about a second, no network, no token. Deezer, iTunes, MusicBrainz, YouTube Music, YouTube and the Discord voice connection are replaced with fakes that answer in the real response shapes. Covers every command end to end, the matching rules, autoplay, album playback order, stream refresh, failure handling and the fallbacks.
+**Offline (`python -m pytest`)** - 222 tests, about a second, no network, no token. Deezer, iTunes, MusicBrainz, YouTube Music, YouTube and the Discord voice connection are replaced with fakes that answer in the real response shapes. Covers every command end to end, the matching rules, autoplay, album playback order, stream refresh, failure handling and the fallbacks.
 
-**Live (`--live tests/live`)** - 45 checks against the real services: recognition of 13 messy song queries and 5 albums, each provider on its own, YouTube Music radio and Deezer artist radio, YouTube search shape, that the picked video is within 15 seconds of the real track length, link and playlist handling, and decoding 3 seconds of a real stream through ffmpeg. I could not run these from where the code was written (no access to those services), so **this is the run that matters**. If any fail, send me the output.
+**Live (`--live tests/live`)** - 46 checks against the real services: recognition of 13 messy song queries and 5 albums, each provider on its own, YouTube Music radio and Deezer artist radio, YouTube search shape, that the picked video is within 15 seconds of the real track length, link and playlist handling, and decoding 3 seconds of a real stream through ffmpeg. I could not run these from where the code was written (no access to those services), so **this is the run that matters**. If any fail, send me the output.
 
 **Diagnose** - when the bot picks something odd:
 

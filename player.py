@@ -12,7 +12,7 @@ from typing import Any, Callable
 
 import matching
 from models import Candidate, Song, TrackMeta
-from youtube import pick_best
+from youtube import pick_best, video_id_of
 
 AUTOPLAY = "Autoplay"
 AUTOPLAY_BUFFER = 2          # autoplay songs kept looked-up ahead of time
@@ -95,6 +95,8 @@ class GuildPlayer:
                     raise LookupError(f"Couldn't find **{song.title}** on YouTube")
                 song.url, song.title = cand.url, cand.title
                 song.duration = cand.duration or song.duration
+                if song.meta and not song.meta.seed_video_id:
+                    song.meta.seed_video_id = video_id_of(song.url)   # radio fallback
             if not song.stream_is_fresh():
                 await yt.resolve(song)
 

@@ -127,3 +127,11 @@ def test_real_ytdlp_options_build():
         opts.update({"extract_flat": "in_playlist"} if flat else {"noplaylist": True})
         with yt_dlp.YoutubeDL(opts):
             pass
+
+
+
+def test_video_id_of():
+    assert youtube.video_id_of("https://www.youtube.com/watch?v=4Ykaf5lgHb0") == "4Ykaf5lgHb0"
+    assert youtube.video_id_of("https://youtu.be/4Ykaf5lgHb0?t=3") == "4Ykaf5lgHb0"
+    assert youtube.video_id_of("https://www.youtube.com/watch?list=PLx&v=4Ykaf5lgHb0") == "4Ykaf5lgHb0"
+    assert youtube.video_id_of(None) is None and youtube.video_id_of("not a url") is None

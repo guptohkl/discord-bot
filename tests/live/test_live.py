@@ -217,6 +217,16 @@ async def test_youtube_music_picks_are_playable(ytm_radio, yt):
     assert song.stream_is_fresh()
 
 
+async def test_radio_for_a_song_pulled_from_streaming(ytm_radio):
+    """Seen live: "7 Minute Drill" has no YouTube Music entry; radio comes from its video."""
+    seed = TrackMeta("J. Cole", "7 Minute Drill", seed_video_id="4Ykaf5lgHb0")
+    recs = await ytm_radio.radio(seed)
+    print("\n  7 Minute Drill radio:")
+    for r in recs[:8]:
+        print(f"    {r}  [{r.duration}s]")
+    assert len(recs) >= 10
+
+
 async def test_deezer_artist_radio(http):
     """The backup source. Needs no key."""
     recs = await metadata.Deezer(http).artist_radio("Radiohead")

@@ -95,7 +95,8 @@ async def main(mode, text):
                     print(f"Plays: {song.url}")
                 ytm, backup = bot.services.recommender.primary, bot.services.recommender.fallback
                 vid = await ytm.find_video_id(meta)
-                kind = "this video" if meta.video_id else "YouTube Music song"
+                kind = "YouTube Music song" if vid not in (meta.video_id, meta.seed_video_id) \
+                    else "the video being played"
                 print(f"\nRadio seed ({kind}): {f'https://music.youtube.com/watch?v={vid}' if vid else 'NOT FOUND'}")
                 if vid:
                     picks = await ytm.radio(meta)

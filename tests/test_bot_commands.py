@@ -431,3 +431,17 @@ async def test_youtube_only_song_survives_a_busy_musicbrainz(botmod, ctx, http):
     await run(botmod, "play", ctx, search="action bronson heel toe")
     assert played_ids(ctx.voice_client) == ["heeltoe_reupload"]
     assert fields(ctx.embeds[0])["Autoplay"].startswith("✅")
+
+
+
+async def test_song_missing_from_youtube_music_gets_radio_from_the_played_video(botmod, ctx):
+    # Seen live: J. Cole "7 Minute Drill" - iTunes knows it, YouTube Music doesn't list it.
+    await run(botmod, "play", ctx, search="kendrick lamar money trees")
+    assert played_ids(ctx.voice_client) == ["moneytrees"]
+    queue = player_of(botmod, ctx).autoplay_queue
+    assert len(queue) == 2 and {s.meta.source for s in queue} == {"ytmusic"}
+
+
+async def test_album_track_radio_can_use_its_played_video(botmod, ctx):
+    await run(botmod, "album", ctx, search="good kid maad city")
+    assert player_of(botmod, ctx).current.meta.seed_video_id == "moneytrees"

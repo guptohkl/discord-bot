@@ -434,10 +434,12 @@ class Identifier:
         last-resort MusicBrainz check (a second, or several if it is busy).
         """
         meta = await self._identify_video(info, slow_ok)
-        if meta and not meta.video_id and meta.source in ("musicbrainz", "youtube") and info.get("id"):
-            # No streaming catalog has this song, so YouTube Music can't look it
-            # up by name: start its radio from this exact video instead.
-            meta.video_id = info["id"]
+        if meta and info.get("id"):
+            if not meta.video_id and meta.source in ("musicbrainz", "youtube"):
+                # No streaming catalog has this song, so YouTube Music can't look it
+                # up by name: start its radio from this exact video instead.
+                meta.video_id = info["id"]
+            meta.seed_video_id = meta.seed_video_id or info["id"]
         return meta
 
     async def _identify_video(self, info: dict, slow_ok: bool) -> TrackMeta | None:

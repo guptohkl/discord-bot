@@ -299,3 +299,11 @@ async def test_catalog_songs_never_reach_musicbrainz(identifier, http):
     meta = await identifier.identify_video(info)
     assert meta.source == "deezer" and meta.video_id is None
     assert not mb_calls(http)
+
+
+
+async def test_identified_video_remembers_its_id_for_radio(identifier):
+    info = {"title": "The Killers - Mr. Brightside (Official Music Video)", "channel": "TheKillersVEVO",
+            "duration": 228, "id": "brightside"}
+    meta = await identifier.identify_video(info)
+    assert meta.source == "deezer" and meta.seed_video_id == "brightside"

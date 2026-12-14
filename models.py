@@ -21,6 +21,7 @@ class TrackMeta:
     popularity: int | None = None
     explicit: bool | None = None
     video_id: str | None = None      # known YouTube video (YouTube Music recommendations)
+    seed_video_id: str | None = None # the YouTube video being played for it: radio fallback
 
     def __str__(self):
         return f"{self.artist} - {self.title}"

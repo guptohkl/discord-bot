@@ -149,3 +149,25 @@ def test_split_artist_title():
     assert matching.split_artist_title("Action Bronson   Beautiful Music") == ("Action Bronson", "Beautiful Music")
     assert matching.split_artist_title("Heel Toe") is None
     assert matching.split_artist_title("Creep (Live - 1993)") is None
+
+
+
+# ------------------- song pulled from streaming, still on YouTube (seen live: "7 Minute Drill")
+async def test_radio_falls_back_to_the_video_being_played(services, ytmusic):
+    seed = TrackMeta("Kendrick Lamar", "Money Trees", source="itunes", seed_video_id="moneytrees")
+    recs = await services.recommender.recommendations([seed])
+    assert recs and {r.source for r in recs} == {"ytmusic"}
+    assert ("Tame Impala", "The Less I Know The Better") in names(recs)
+    assert ("Kendrick Lamar", "Money Trees") not in names(recs)
+    assert [c[0] for c in ytmusic.calls] == ["search", "get_watch_playlist"]   # name first, then video
+
+
+async def test_youtube_music_entry_beats_the_played_video(services, ytmusic):
+    seed = TrackMeta("Radiohead", "Creep", seed_video_id="creep_mv")
+    await services.recommender.recommendations([seed])
+    assert ("get_watch_playlist", (), {"videoId": "creep_topic", "limit": 26}) in ytmusic.calls
+
+
+async def test_no_name_match_and_no_video_still_uses_deezer(services):
+    recs = await services.recommender.recommendations([TrackMeta("Kendrick Lamar", "Money Trees")])
+    assert recs and {r.source for r in recs} == {"deezer"}

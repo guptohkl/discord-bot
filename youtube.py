@@ -37,6 +37,15 @@ _LONG_OK = {"album", "mix", "hour", "hours", "full", "live", "set", "podcast",
             "compilation", "playlist", "radio", "concert", "session"}
 
 
+_VIDEO_ID = re.compile(r"(?:[?&]v=|youtu\.be/|/shorts/)([\w-]+)")
+
+
+def video_id_of(url: str | None) -> str | None:
+    """ "https://www.youtube.com/watch?v=4Ykaf5lgHb0" -> "4Ykaf5lgHb0"."""
+    m = _VIDEO_ID.search(url or "")
+    return m.group(1) if m else None
+
+
 def is_url(text: str) -> bool:
     return bool(re.match(r"https?://", text.strip(), re.IGNORECASE))
 

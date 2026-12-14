@@ -292,6 +292,8 @@ async def find_song(search):
         return None, None
 
     song = Song.from_candidate(best, meta)
+    if meta and not meta.seed_video_id:
+        meta.seed_video_id = youtube.video_id_of(song.url)   # radio fallback
 
     # NOT IDENTIFIED FROM THE TEXT - TRY AGAIN FROM THE VIDEO WE LANDED ON
     if not meta:
