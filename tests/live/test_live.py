@@ -60,7 +60,8 @@ async def http():
 
 @pytest.fixture
 def identifier(http):
-    return metadata.Identifier([metadata.Deezer(http), metadata.ITunes(http), metadata.MusicBrainz(http)])
+    return metadata.Identifier([metadata.Deezer(http), metadata.ITunes(http), recommend.YTMusicRadio(),
+                                metadata.MusicBrainz(http)])
 
 
 @pytest.fixture
@@ -108,6 +109,45 @@ async def test_title_without_artist_goes_through_youtube(query, artist, title):
     assert song is not None, f"nothing found for {query!r}"
     print(f"\n  {query!r} -> video {song.title!r} -> {meta}")
     assert_track(meta, artist, title, query)
+
+
+async def test_song_only_youtube_music_has(identifier):
+    """Seen live: a free release missing from Deezer and iTunes."""
+    meta = await identifier.identify_track("action bronson heel toe")
+    assert_track(meta, "action bronson", "heel toe", "action bronson heel toe")
+    assert meta.source == "ytmusic" and meta.video_id
+
+
+HEEL_TOE_URL = "https://www.youtube.com/watch?v=lQG7l486SI0"    # a fan re-upload; YouTube only
+
+
+async def test_youtube_only_song_confirmed_by_musicbrainz(identifier, yt):
+    """Seen live: "Heel Toe" is in no streaming catalog; MusicBrainz confirms the title.
+
+    MusicBrainz often answers "busy"; the bot retries 3 times itself, and
+    this test adds a few more tries on top so a bad minute doesn't fail it.
+    """
+    import asyncio
+    kind, info = await yt.fetch_url(HEEL_TOE_URL)
+    meta = None
+    for _ in range(4):
+        meta = await identifier.identify_video(info)
+        if meta:
+            break
+        await asyncio.sleep(3)
+    assert_track(meta, "action bronson", "heel toe", HEEL_TOE_URL)
+    assert meta.source == "musicbrainz" and meta.video_id == "lQG7l486SI0"
+
+
+async def test_radio_from_a_fan_reupload(ytm_radio):
+    seed = TrackMeta("Action Bronson", "Heel Toe", source="musicbrainz", video_id="lQG7l486SI0")
+    recs = await ytm_radio.radio(seed)
+    print("\n  radio from the re-upload:")
+    for r in recs[:10]:
+        print(f"    {r}  [{r.duration}s]")
+    assert len(recs) >= 10
+    assert "bliss kids" not in {matching.normalize(r.artist) for r in recs}
+    assert matching.track_key("Action Bronson", "Heel Toe") not in {matching.track_key(r.artist, r.title) for r in recs}
 
 
 async def test_nonsense_is_not_identified(identifier):

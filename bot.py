@@ -39,10 +39,11 @@ def make_audio_source(song):
 # CLIENTS - tests replace the attributes on `services` with fakes
 http = metadata.Http()
 deezer = metadata.Deezer(http)
+ytmusic = recommend.YTMusicRadio()      # one connection, used for recognition and for autoplay
 services = Services(
     youtube=youtube.YouTube(),
-    identifier=metadata.Identifier([deezer, metadata.ITunes(http), metadata.MusicBrainz(http)]),
-    recommender=recommend.Recommender(recommend.YTMusicRadio(), fallback=deezer),
+    identifier=metadata.Identifier([deezer, metadata.ITunes(http), ytmusic, metadata.MusicBrainz(http)]),
+    recommender=recommend.Recommender(ytmusic, fallback=deezer),
     make_source=make_audio_source,
 )
 
@@ -108,15 +109,25 @@ def song_link(song):
 
 
 async def find_playlist_seeds(entries, songs):
-    """Identify a few real songs in a YouTube playlist to seed autoplay from."""
+    """Identify a few real songs in a YouTube playlist to seed autoplay from.
+
+    The fast checks run first. The slow MusicBrainz check (a second or more
+    each) is only used, on a few entries, if they found nothing at all.
+    """
+    pairs = list(zip(entries, songs))
     seeds = []
-    for entry, song in list(zip(entries, songs))[:PLAYLIST_SEED_SCAN]:
-        meta = await services.identifier.identify_video(entry)
-        if meta:
-            song.meta = meta
-            seeds.append(meta)
-            if len(seeds) >= MAX_SEEDS:
-                break
+    for slow_ok, scan in ((False, PLAYLIST_SEED_SCAN), (True, MAX_SEEDS)):
+        for entry, song in pairs[:scan]:
+            if song.meta:
+                continue
+            meta = await services.identifier.identify_video(entry, slow_ok=slow_ok)
+            if meta:
+                song.meta = meta
+                seeds.append(meta)
+                if len(seeds) >= MAX_SEEDS:
+                    return seeds
+        if seeds:
+            break
     return seeds
 
 
@@ -264,6 +275,11 @@ async def find_song(search):
     """
     yt = services.youtube
     meta = await services.identifier.identify_track(search)
+    if meta and meta.video_id:
+        # Identified by YouTube Music, which already named the exact track: no search.
+        best = youtube.Candidate(url=f"https://www.youtube.com/watch?v={meta.video_id}",
+                                 title=str(meta), duration=meta.duration)
+        return Song.from_candidate(best, meta), meta
     try:
         candidates = await yt.search(f"{meta.artist} - {meta.title}" if meta else search)
     except Exception as e:

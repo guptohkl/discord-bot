@@ -387,3 +387,47 @@ async def test_autoplay_keeps_going_when_youtube_music_is_down(botmod, ctx, ytmu
     ctx.voice_client.finish()
     await settle()
     assert ctx.last.title == "Autoplaying Next Song" and ctx.last.footer.text == "Provided by Deezer"
+
+
+
+async def test_song_only_youtube_music_knows_plays_its_track_and_autoplays(botmod, ctx, yt_backend):
+    await run(botmod, "play", ctx, search="action bronson baby blue")
+    assert played_ids(ctx.voice_client) == ["babyblue"]
+    assert not [q for q, _ in yt_backend.calls if q.startswith("ytsearch")]
+    f = fields(ctx.embeds[0])
+    assert f["Identified As"] == "`Action Bronson - Baby Blue`" and f["Autoplay"].startswith("✅")
+    assert {s.meta.title for s in player_of(botmod, ctx).autoplay_queue} == {"Pouches of Tuna", "Karma Police"}
+
+
+async def test_song_only_on_youtube_gets_identified_and_video_radio(botmod, ctx):
+    # Seen live: "Heel Toe" is on YouTube only (re-uploads), and only MusicBrainz knows it.
+    await run(botmod, "play", ctx, search="action bronson heel toe")
+    assert played_ids(ctx.voice_client) == ["heeltoe_reupload"]
+    f = fields(ctx.embeds[0])
+    assert f["Identified As"] == "`Action Bronson - Heel Toe`" and f["Autoplay"].startswith("✅")
+    queue = player_of(botmod, ctx).autoplay_queue
+    assert len(queue) == 2 and {s.meta.source for s in queue} == {"ytmusic"}
+    ctx.voice_client.finish()
+    await settle()
+    assert ctx.last.footer.text == "Provided by YouTube Music"
+    assert "Track Info" in fields(ctx.last)
+    assert "Bliss Kids" not in fields(ctx.last)["Track Info"] and "Mark Orr" not in fields(ctx.last)["Track Info"]
+
+
+async def test_playlist_of_obscure_songs_uses_musicbrainz_second_pass(botmod, ctx, http):
+    await run(botmod, "play", ctx, search="https://www.youtube.com/playlist?list=PLobscure")
+    assert fields(ctx.embeds[0])["Autoplay"].startswith("✅ Autoplaying from")
+    assert [u for u, _ in http.calls if u.endswith("/recording")]
+
+
+async def test_playlist_of_known_songs_never_waits_on_musicbrainz(botmod, ctx, http):
+    await run(botmod, "play", ctx, search="https://www.youtube.com/playlist?list=PLmusic")
+    assert not [u for u, _ in http.calls if u.endswith("/recording")]
+
+
+
+async def test_youtube_only_song_survives_a_busy_musicbrainz(botmod, ctx, http):
+    http.musicbrainz_503s = 2
+    await run(botmod, "play", ctx, search="action bronson heel toe")
+    assert played_ids(ctx.voice_client) == ["heeltoe_reupload"]
+    assert fields(ctx.embeds[0])["Autoplay"].startswith("✅")

@@ -39,17 +39,21 @@ async def show_recs(lf, seeds):
 
 async def main(mode, text):
     http = metadata.Http()
-    ident = metadata.Identifier([metadata.Deezer(http), metadata.ITunes(http),
-                                   metadata.MusicBrainz(http)])
-    yt, lf = youtube.YouTube(), recommend.Recommender(recommend.YTMusicRadio(), fallback=ident.providers[0])
+    ytm = recommend.YTMusicRadio()
+    ident = metadata.Identifier([metadata.Deezer(http), metadata.ITunes(http), ytm,
+                                 metadata.MusicBrainz(http)])
+    yt, lf = youtube.YouTube(), recommend.Recommender(ytm, fallback=ident.providers[0])
     try:
         if mode == "play":
             meta = await ident.identify_track(text)
             print(f"\nIdentified: {meta} [{meta.duration}s, {meta.source}, popularity {meta.popularity}]"
                   if meta else "\nIdentified: nothing")
-            query = f"{meta.artist} - {meta.title}" if meta else text
-            print(f'\nYouTube candidates for "{query}":')
-            show_candidates(await yt.search(query), meta=meta, query=text)
+            if meta and meta.video_id:
+                print(f"\nPlays the YouTube Music track directly (no search): https://youtu.be/{meta.video_id}")
+            else:
+                query = f"{meta.artist} - {meta.title}" if meta else text
+                print(f'\nYouTube candidates for "{query}":')
+                show_candidates(await yt.search(query), meta=meta, query=text)
             if meta:
                 await show_recs(lf, [meta])
         elif mode == "album":
@@ -79,23 +83,31 @@ async def main(mode, text):
                     meta = await ident.identify_video(entry)
                     print(f"  [{c.duration}s] {c.title} | {c.channel}  ->  {meta or 'not a song'}")
         elif mode == "recs":
-            meta = await ident.identify_track(text)
-            if not meta:
-                print("\nIdentified: nothing (autoplay would not start from this)")
-                return
-            print(f"\nIdentified: {meta}")
-            ytm = lf.primary
-            vid = await ytm.find_video_id(meta)
-            print(f"\nYouTube Music song: {f'https://music.youtube.com/watch?v={vid}' if vid else 'NOT FOUND'}")
-            if vid:
-                picks = await ytm.radio(meta)
-                print(f"YouTube Music radio ({len(picks)}) - the main source:")
-                for r in picks:
-                    print(f"     {r}  [{r.duration}s]  https://youtu.be/{r.video_id}")
-            picks = await lf.fallback.artist_radio(meta.artist)
-            print(f"\nDeezer artist radio ({len(picks)}) - the backup:")
-            for r in picks[:15]:
-                print(f"     {r}  [{r.duration}s]")
+            # Same path as /play: catalogs, then a YouTube search plus a check of the video.
+            import bot
+            try:
+                song, meta = await bot.find_song(text)
+                if not meta:
+                    print("\nIdentified: nothing (autoplay would not start from this)")
+                    return
+                print(f"\nIdentified: {meta}  (via {meta.source})")
+                if song and song.url:
+                    print(f"Plays: {song.url}")
+                ytm, backup = bot.services.recommender.primary, bot.services.recommender.fallback
+                vid = await ytm.find_video_id(meta)
+                kind = "this video" if meta.video_id else "YouTube Music song"
+                print(f"\nRadio seed ({kind}): {f'https://music.youtube.com/watch?v={vid}' if vid else 'NOT FOUND'}")
+                if vid:
+                    picks = await ytm.radio(meta)
+                    print(f"YouTube Music radio ({len(picks)}) - the main source:")
+                    for r in picks:
+                        print(f"     {r}  [{r.duration}s]  https://youtu.be/{r.video_id}")
+                picks = await backup.artist_radio(meta.artist)
+                print(f"\nDeezer artist radio ({len(picks)}) - the backup:")
+                for r in picks[:15]:
+                    print(f"     {r}  [{r.duration}s]")
+            finally:
+                await bot.http.close()
         elif mode == "raw":
             import matching
             for provider in ident.providers:

@@ -189,6 +189,26 @@ def track_key(artist: str | None, title: str | None) -> str:
     return f"{normalize(artist)}|{normalize(core)}"
 
 
+_ARTIST_TITLE = re.compile(r"^\s*(.+?)\s+[-–—|]\s+(.+?)\s*$")
+_WIDE_GAP = re.compile(r"^\s*(\S.*?\S)\s{3,}(\S.*?)\s*$")       # "Artist   Title" (dash lost)
+
+
+def split_artist_title(text: str | None) -> tuple[str, str] | None:
+    """ "Action Bronson - Heel Toe (Prod. X)" -> ("Action Bronson", "Heel Toe (Prod. X)").
+
+    None when the text isn't shaped like an artist and a title.
+    """
+    text = (text or "").strip()
+    m = _ARTIST_TITLE.match(_BRACKETED.sub(" ", text).strip()) and _ARTIST_TITLE.match(text)
+    m = m or _WIDE_GAP.match(text)
+    if not m:
+        return None
+    artist, title = m.group(1).strip(), m.group(2).strip()
+    if not normalize(artist) or not normalize(title):
+        return None
+    return artist, title
+
+
 def duration_plausible(video: int | None, track: int | None) -> bool:
     """Could a video of this length be this track? (Unknown = yes.)"""
     if not video or not track:

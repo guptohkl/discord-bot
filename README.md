@@ -9,12 +9,13 @@ Commands are unchanged, plus one new one (`/album`). Everything behind them was 
 | `bot.py` | Discord commands and embeds only. Thin. |
 | `player.py` | Per-server state machine: queue, autoplay queue, what plays next. |
 | `metadata.py` | Song / album / video recognition (Deezer, iTunes fallback, MusicBrainz for mixtapes). Replaces `musicbrainz.py`. |
+| | YouTube Music (in `recommend.py`) is also a song source, after Deezer and iTunes. |
 | `matching.py` | The text-matching rules. Pure functions, no network. |
 | `youtube.py` | yt-dlp calls and the "which upload do we play" scoring. |
-| `recommend.py` | Autoplay recommendations: YouTube Music radio, Deezer artist radio as backup. Replaced `lastfm.py`. |
+| `recommend.py` | YouTube Music (autoplay radio, and song recognition), Deezer artist radio as backup. Replaced `lastfm.py`. |
 | `models.py` | `Song`, `TrackMeta`, etc. |
 | `diagnose.py` | Command-line tool: shows what the bot would do for an input. |
-| `tests/` | 191 offline tests. `tests/live/` holds 42 checks against the real services. |
+| `tests/` | 215 offline tests. `tests/live/` holds 45 checks against the real services. |
 
 Delete `musicbrainz.py` (the old client). The `MUSICBRAINZ_*` variables in `.env` are still used: they identify the bot to MusicBrainz, which is now the mixtape fallback for `/album`.
 
@@ -77,6 +78,9 @@ Last.fm was dropped in December 2026: holding a Last.fm API key now requires a p
 - Autoplay never repeats a song already played this session or sitting in the queue.
 - When the 25 recommendations run out, it reseeds from the last song played instead of going silent.
 - The autoplay embed footer says which source the song came from.
+- **YouTube Music also identifies songs** that Deezer and iTunes don't carry (free releases and loosies like Action Bronson's "Heel Toe"). It is asked third, and like iTunes it never settles a bare title with no artist. When it identifies a song, the bot plays that exact YouTube Music track instead of searching YouTube, and YouTube Music also confirms re-uploads of such songs when they are played by link.
+- **Songs that exist only as YouTube uploads** (in no streaming catalog, not on YouTube Music either, like "Heel Toe") get one last check: if the YouTube video's title is shaped "Artist - Title", MusicBrainz is asked whether that artist has that song, under the same strict rules as everything else (whole artist, whole title, matching length). MusicBrainz is often busy, so it is retried up to 3 times (waiting 1, 2, then 4 seconds): a busy spell delays the song by a few seconds rather than losing autoplay, and only if all 4 tries fail does the song play without autoplay. Typed text never waits on MusicBrainz, and playlists only use it if the fast checks found nothing.
+- **Radio for those songs starts from the video itself.** YouTube Music can build a radio from any YouTube video, so these songs still get song-level picks. In such radios YouTube Music credits re-uploaders as the artist ("Bliss Kids - Action Bronson - Heel Toe"); the bot reads the real artist and title out of the video title instead, drops the seed song from other uploaders, and skips anything over 15 minutes (full-mixtape uploads).
 
 ## Other fixes
 
@@ -108,7 +112,7 @@ Rebuilds the image. Needed because the Python dependencies changed (MusicBrainz 
 ```
 docker compose run --rm discord-music-bot python -m pytest
 ```
-Runs the offline tests inside the new image, in a throwaway container (`--rm` deletes it afterwards). The bot is not started. Expect `191 passed, 42 skipped`.
+Runs the offline tests inside the new image, in a throwaway container (`--rm` deletes it afterwards). The bot is not started. Expect `215 passed, 45 skipped`.
 
 ```
 docker compose run --rm discord-music-bot python -m pytest --live tests/live -v
@@ -122,9 +126,9 @@ Starts the bot.
 
 ## Tests
 
-**Offline (`python -m pytest`)** - 191 tests, about a second, no network, no token. Deezer, iTunes, MusicBrainz, YouTube Music, YouTube and the Discord voice connection are replaced with fakes that answer in the real response shapes. Covers every command end to end, the matching rules, autoplay, album playback order, stream refresh, failure handling and the fallbacks.
+**Offline (`python -m pytest`)** - 215 tests, about a second, no network, no token. Deezer, iTunes, MusicBrainz, YouTube Music, YouTube and the Discord voice connection are replaced with fakes that answer in the real response shapes. Covers every command end to end, the matching rules, autoplay, album playback order, stream refresh, failure handling and the fallbacks.
 
-**Live (`--live tests/live`)** - 42 checks against the real services: recognition of 13 messy song queries and 5 albums, each provider on its own, YouTube Music radio and Deezer artist radio, YouTube search shape, that the picked video is within 15 seconds of the real track length, link and playlist handling, and decoding 3 seconds of a real stream through ffmpeg. I could not run these from where the code was written (no access to those services), so **this is the run that matters**. If any fail, send me the output.
+**Live (`--live tests/live`)** - 45 checks against the real services: recognition of 13 messy song queries and 5 albums, each provider on its own, YouTube Music radio and Deezer artist radio, YouTube search shape, that the picked video is within 15 seconds of the real track length, link and playlist handling, and decoding 3 seconds of a real stream through ffmpeg. I could not run these from where the code was written (no access to those services), so **this is the run that matters**. If any fail, send me the output.
 
 **Diagnose** - when the bot picks something odd:
 

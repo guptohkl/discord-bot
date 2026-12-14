@@ -18,6 +18,8 @@ import matching
 from models import TrackMeta
 
 _MUSIC_VIDEO = "MUSIC_VIDEO_TYPE_OMV"       # an official music video (intros, skits)
+_SONG = "MUSIC_VIDEO_TYPE_ATV"              # a catalog song ("art track")
+MAX_PICK_SECONDS = 15 * 60                  # longer radio picks are mixes / full albums
 
 
 def _seconds(text) -> int | None:
@@ -40,13 +42,18 @@ def _artist(item) -> str:
 
 
 class YTMusicRadio:
-    """YouTube Music radio via the unofficial ytmusicapi library.
+    """YouTube Music via the unofficial ytmusicapi library.
+
+    Two jobs: autoplay radio, and song recognition. As a recognition source
+    (after Deezer and iTunes) it knows tracks the streaming catalogs don't
+    carry, such as free mixtape and loosie releases.
 
     ytmusicapi is synchronous and fetches a visitor ID when it is created, so
     the client is built lazily, on a worker thread, on first use. `client`
     can be injected (tests use a fake).
     """
     name = "ytmusic"
+    has_popularity = False       # so a bare title ("heel toe") is never settled here
 
     def __init__(self, client=None):
         self._client = client
@@ -59,16 +66,33 @@ class YTMusicRadio:
                 self._client = await asyncio.to_thread(YTMusic)
             return await asyncio.to_thread(getattr(self._client, method), *args, **kwargs)
 
+    # -- recognition (same interface as metadata.Deezer / metadata.ITunes) ----
+    async def search_tracks(self, query, limit=10) -> list[TrackMeta]:
+        results = await self._call("search", query, filter="songs", limit=limit)
+        out = []
+        for r in results or []:
+            artist, title, vid = _artist(r), r.get("title"), r.get("videoId")
+            if artist and title and vid:
+                out.append(TrackMeta(artist=artist, title=title, album=(r.get("album") or {}).get("name"),
+                                     duration=r.get("duration_seconds") or _seconds(r.get("duration")),
+                                     source="ytmusic", video_id=vid))
+        return out
+
+    async def search_albums(self, query, limit=10):
+        return []                # albums come from Deezer / iTunes / MusicBrainz
+
+    async def album_tracks(self, ref):
+        return []
+
+    # -- radio ------------------------------------------------------------------
     async def find_video_id(self, seed: TrackMeta) -> str | None:
         """The YouTube Music song entry for a track we identified elsewhere."""
         if seed.video_id:
             return seed.video_id
-        results = await self._call("search", f"{seed.artist} {seed.title}", filter="songs", limit=5)
-        songs = [r for r in results or [] if r.get("videoId") and r.get("title")]
-        for _, ms, item in matching.rank(f"{seed.artist} {seed.title}", songs,
-                                         artist=_artist, title=lambda r: r["title"]):
+        songs = await self.search_tracks(f"{seed.artist} {seed.title}", limit=5)
+        for _, ms, item in matching.rank(f"{seed.artist} {seed.title}", songs):
             if ms.title_cov >= 0.99 and ms.artist_cov > 0:
-                return item["videoId"]
+                return item.video_id
         return None
 
     async def radio(self, seed: TrackMeta, limit=25) -> list[TrackMeta]:
@@ -78,18 +102,38 @@ class YTMusicRadio:
             return []
         data = await self._call("get_watch_playlist", videoId=video_id, limit=limit + 1)
         recs = []
+        seed_key = matching.track_key(seed.artist, seed.title)
         for track in (data or {}).get("tracks") or []:
-            # A music video often has the plain audio version attached; prefer it.
-            if track.get("videoType") == _MUSIC_VIDEO and (track.get("counterpart") or {}).get("videoId"):
-                track = {**track, "videoId": track["counterpart"]["videoId"],
-                         "length": track["counterpart"].get("length") or track.get("length")}
-            artist, title, vid = _artist(track), track.get("title"), track.get("videoId")
-            if not (artist and title and vid) or vid == video_id:
+            meta = track_from_watch(track)
+            if not meta or meta.video_id == video_id:
                 continue                # the seed itself leads the queue
-            recs.append(TrackMeta(artist=artist, title=title, duration=_seconds(track.get("length")),
-                                  album=(track.get("album") or {}).get("name"),
-                                  source="ytmusic", video_id=vid))
+            if matching.track_key(meta.artist, meta.title) == seed_key:
+                continue                # the same song from another uploader
+            if meta.duration and meta.duration > MAX_PICK_SECONDS:
+                continue
+            recs.append(meta)
         return recs[:limit]
+
+
+def track_from_watch(track: dict) -> TrackMeta | None:
+    """One entry of a YouTube Music radio queue -> TrackMeta (None if unusable)."""
+    # A music video often has the plain audio version attached; prefer it.
+    if track.get("videoType") == _MUSIC_VIDEO and (track.get("counterpart") or {}).get("videoId"):
+        track = {**track, "videoId": track["counterpart"]["videoId"],
+                 "length": track["counterpart"].get("length") or track.get("length")}
+    artist, title, vid = _artist(track), track.get("title"), track.get("videoId")
+    if not (title and vid):
+        return None
+    if track.get("videoType") not in (_SONG, _MUSIC_VIDEO):
+        # A fan re-upload: YouTube Music credits the uploader ("Bliss Kids") and
+        # the real artist is in the title ("Action Bronson - Heel Toe").
+        parsed = matching.split_artist_title(title)
+        if parsed:
+            artist, title = parsed
+    if not artist:
+        return None
+    return TrackMeta(artist=artist, title=title, duration=_seconds(track.get("length")),
+                     album=(track.get("album") or {}).get("name"), source="ytmusic", video_id=vid)
 
 
 class Recommender:

@@ -106,3 +106,46 @@ def test_length_parsing():
     from recommend import _seconds
     assert _seconds("3:58") == 238 and _seconds("1:02:03") == 3723
     assert _seconds(None) is None and _seconds("LIVE") is None
+
+
+
+# ------------------------------------------- radio started from a fan re-upload
+HEEL_TOE_SEED = TrackMeta("Action Bronson", "Heel Toe", source="musicbrainz", video_id="heeltoe_reupload")
+
+
+async def test_reupload_radio_credits_the_real_artist(services):
+    recs = names(await services.recommender.recommendations([HEEL_TOE_SEED]))
+    assert ("Action Bronson", "Beautiful Music") in recs          # "Mark Orr" was the uploader
+    assert ("Action Bronson", "Larry Csonka") in recs             # "dsadkin" was the uploader
+    assert ("Radiohead", "Karma Police") in recs                  # catalog songs untouched
+    assert not {"Bliss Kids", "Mark Orr", "dsadkin"} & {a for a, _ in recs}
+
+
+async def test_reupload_radio_skips_the_seed_song_from_other_uploaders(services):
+    from recommend import YTMusicRadio
+    radio = YTMusicRadio(client=services.recommender.primary._client)
+    assert ("Action Bronson", "Heel Toe") not in names(await radio.radio(HEEL_TOE_SEED))
+
+
+async def test_reupload_radio_skips_full_albums(services):
+    recs = await services.recommender.recommendations([HEEL_TOE_SEED])
+    assert all(r.duration <= 15 * 60 for r in recs)
+    assert not [r for r in recs if "Full Mixtape" in r.title]
+
+
+async def test_catalog_song_titles_with_dashes_are_not_split(services):
+    recs = names(await services.recommender.recommendations([HEEL_TOE_SEED]))
+    assert ("Radiohead", "Creep - Acoustic") in recs              # not artist "Creep"
+
+
+async def test_seed_video_is_used_without_searching(services, ytmusic):
+    await services.recommender.recommendations([HEEL_TOE_SEED])
+    assert [c[0] for c in ytmusic.calls] == ["get_watch_playlist"]
+
+
+def test_split_artist_title():
+    import matching
+    assert matching.split_artist_title("Action Bronson - Heel Toe") == ("Action Bronson", "Heel Toe")
+    assert matching.split_artist_title("Action Bronson   Beautiful Music") == ("Action Bronson", "Beautiful Music")
+    assert matching.split_artist_title("Heel Toe") is None
+    assert matching.split_artist_title("Creep (Live - 1993)") is None

@@ -186,9 +186,10 @@ class MusicBrainz:
             os.getenv("MUSICBRAINZ_VERSION", "2.0"),
             os.getenv("MUSICBRAINZ_CONTACT", "noreply@example.com"))}
 
-    async def _get(self, path, **params):
+    async def _get(self, path, retries=True, **params):
         async with self._lock:
-            for attempt, delay in enumerate((*self.RETRY_DELAYS, None), 1):
+            delays = self.RETRY_DELAYS if retries else ()
+            for attempt, delay in enumerate((*delays, None), 1):
                 wait = self._last + self.MIN_INTERVAL - time.monotonic()
                 if wait > 0:
                     await asyncio.sleep(wait)
@@ -211,7 +212,25 @@ class MusicBrainz:
         return "".join(c.get("name", "") + c.get("joinphrase", "") for c in credits or []) or default
 
     async def search_tracks(self, query, limit=SEARCH_LIMIT):
-        return []               # albums only; single tracks fall through to YouTube
+        return []               # typed text never waits on MusicBrainz; see search_recordings
+
+    async def search_recordings(self, query, limit=10):
+        """Last-resort check that a YouTube title names a real song.
+
+        Retries like the album lookups do (MusicBrainz is often busy), so a
+        busy spell costs a few seconds before the song starts rather than
+        losing autoplay. Only reached when nothing faster knows the song.
+        """
+        text = re.sub(r'[+\-&|!(){}\[\]^"~*?:\\/]', " ", query)
+        data = await self._get("recording", query=text, limit=limit)
+        out = []
+        for r in data.get("recordings", []):
+            if r.get("title"):
+                length = r.get("length")
+                out.append(TrackMeta(artist=self._credit(r.get("artist-credit")), title=r["title"],
+                                     duration=round(length / 1000) if length else None,
+                                     source="musicbrainz"))
+        return out
 
     async def search_albums(self, query, limit=10):
         # The query goes to a Lucene parser, so strip its operator characters.
@@ -384,7 +403,7 @@ class Identifier:
         return best, best_tracks
 
     # -- YouTube videos ---------------------------------------------------------
-    async def verify(self, text: str, *, duration=None, min_query_cov=0.7) -> TrackMeta | None:
+    async def verify(self, text: str, *, duration=None, min_query_cov=0.7, searches=None) -> TrackMeta | None:
         """Strict check that `text` (from a video title) names a real track.
 
         Much stricter than identify_track: the candidate's whole artist AND
@@ -394,11 +413,12 @@ class Identifier:
         """
         if not matching.normalize(text):
             return None
-        for provider in self.providers:
+        searches = searches or [(p.name, p.search_tracks) for p in self.providers]
+        for name, search in searches:
             try:
-                candidates = await provider.search_tracks(matching.search_text(text), limit=8)
+                candidates = await search(matching.search_text(text), limit=8)
             except Exception as e:
-                print(f"[identify] {provider.name} failed: {e!r}")
+                print(f"[identify] {name} failed: {e!r}")
                 continue
             for final, ms, cand in matching.rank(text, candidates, adjust=_track_adjust):
                 if (ms.strict and ms.query_cov >= min_query_cov
@@ -406,12 +426,21 @@ class Identifier:
                     return cand
         return None
 
-    async def identify_video(self, info: dict) -> TrackMeta | None:
+    async def identify_video(self, info: dict, slow_ok: bool = True) -> TrackMeta | None:
         """Work out which song a YouTube video is, or None if it is not one.
 
         `info` is a yt-dlp result: a full one for single videos, or a flat
-        playlist entry (title/channel/duration only).
+        playlist entry (title/channel/duration only). `slow_ok` allows the
+        last-resort MusicBrainz check (a second, or several if it is busy).
         """
+        meta = await self._identify_video(info, slow_ok)
+        if meta and not meta.video_id and meta.source in ("musicbrainz", "youtube") and info.get("id"):
+            # No streaming catalog has this song, so YouTube Music can't look it
+            # up by name: start its radio from this exact video instead.
+            meta.video_id = info["id"]
+        return meta
+
+    async def _identify_video(self, info: dict, slow_ok: bool) -> TrackMeta | None:
         duration = info.get("duration")
         if duration and duration > MAX_SONG_SECONDS:
             return None
@@ -440,6 +469,17 @@ class Identifier:
             meta = await self.verify(text, duration=duration, min_query_cov=min_cov)
             if meta:
                 print(f'[identify] video "{info.get("title")}" -> {meta}')
+                return meta
+
+        # 3. Last resort, for free releases no streaming catalog carries: ask
+        #    MusicBrainz, but only for titles shaped "Artist - Title", and with
+        #    the same strict rules (whole artist, whole title, matching length).
+        recordings = [p.search_recordings for p in self.providers if hasattr(p, "search_recordings")]
+        if slow_ok and recordings and matching.split_artist_title(info.get("title")):
+            meta = await self.verify(title, duration=duration, min_query_cov=min_cov,
+                                     searches=[("musicbrainz", recordings[0])])
+            if meta:
+                print(f'[identify] video "{info.get("title")}" -> {meta} (confirmed by MusicBrainz)')
                 return meta
         print(f'[identify] video "{info.get("title")}" is not a recognised song')
         return None

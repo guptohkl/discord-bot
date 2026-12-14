@@ -87,6 +87,8 @@ YTM_SONGS = {
     ("Queen", "Bohemian Rhapsody"): "bohemian", ("Tame Impala", "The Less I Know The Better"): "tame",
     ("Madonna", "Vogue"): "vogue", ("Madonna", "Like a Prayer"): "prayer", ("AC/DC", "Thunderstruck"): "thunder",
     ("Rick Astley", "Never Gonna Give You Up"): "rick", ("Kendrick Lamar", "HUMBLE."): "humble_audio",
+    ("Action Bronson", "Baby Blue"): "babyblue",   # only YouTube Music has this one
+    ("Action Bronson", "Pouches of Tuna"): "tuna",
 }
 YTM_RADIO = {
     "creep_topic": ["karma", "nosurprises", "liveforever", "brightside"],
@@ -94,7 +96,23 @@ YTM_RADIO = {
     "nosurprises": ["creep_topic", "tame"],
     "rick": ["vogue", "prayer"],                 # "vogue" comes back as a music video with an audio counterpart
     "brightside": ["thunder"],
+    "babyblue": ["tuna", "karma"],
 }
+# Radio started from a fan re-upload, shaped like the live answer for the "Bliss Kids"
+# upload of Heel Toe: uploaders credited as artists, real artist inside the title.
+YTM_UGC_RADIO = {
+    "heeltoe_reupload": [
+        ("heeltoe_reupload", "Bliss Kids", "Action Bronson - Heel Toe", "MUSIC_VIDEO_TYPE_UGC"),
+        ("beautiful_reupload", "Mark Orr", "Action Bronson   Beautiful Music", "MUSIC_VIDEO_TYPE_UGC"),
+        ("karma", "Radiohead", "Karma Police", "MUSIC_VIDEO_TYPE_ATV"),
+        ("heeltoe_dup", "GoodTraxx", "Action Bronson - Heel Toe", "MUSIC_VIDEO_TYPE_UGC"),
+        ("bronson_fullalbum", "AlbumUploads", "Action Bronson - Blue Chips (Full Mixtape)", "MUSIC_VIDEO_TYPE_UGC"),
+        ("csonka_reupload", "dsadkin", "Action Bronson - Larry Csonka", "MUSIC_VIDEO_TYPE_UGC"),
+        ("creep_acoustic_atv", "Radiohead", "Creep - Acoustic", "MUSIC_VIDEO_TYPE_ATV"),
+    ],
+}
+# MusicBrainz recordings (the last-resort check for YouTube titles): artist, title, ms
+MB_RECORDINGS = [("Action Bronson", "Heel Toe", 245000), ("Action Bronson", "Larry Csonka", 204000)]
 YTM_COUNTERPARTS = {"vogue": "vogue_audio"}
 
 
@@ -181,6 +199,9 @@ class FakeHttp:
     @staticmethod
     def _musicbrainz(url, params):
         credit = lambda a: [{"name": n, "joinphrase": j} for n, j in a[1]]
+        if url.endswith("/recording"):
+            return {"recordings": [{"title": t, "length": ms, "artist-credit": [{"name": a, "joinphrase": ""}]}
+                                   for a, t, ms in MB_RECORDINGS if _matches_all_terms(params["query"], a, t)]}
         if url.endswith("/release-group"):
             hits = [a for a in MB_ALBUMS
                     if _matches_all_terms(params["query"], " ".join(n for n, _ in a[1]), a[2])]
@@ -259,11 +280,20 @@ VIDEOS = [
     v("wynn", "Steve Wynn", "Action Bronson - Topic", 152),
     v("hookers", "Action Bronson & Party Supplies - Hookers at the Point", "UploaderX", 250),
     v("vogue_audio", "Vogue", "Madonna - Topic", 316),
+    v("babyblue", "Baby Blue", "Action Bronson - Topic", 200),
+    v("heeltoe_reupload", "Action Bronson - Heel Toe", "Bliss Kids", 245),
+    v("heeltoe_dup", "Action Bronson - Heel Toe", "GoodTraxx", 245),
+    v("beautiful_reupload", "Action Bronson   Beautiful Music", "Mark Orr", 183),
+    v("csonka_reupload", "Action Bronson - Larry Csonka", "dsadkin", 204),
+    v("bronson_fullalbum", "Action Bronson - Blue Chips (Full Mixtape)", "AlbumUploads", 3000),
+    v("creep_acoustic_atv", "Creep - Acoustic", "Radiohead - Topic", 259),
+    v("random_dash", "Gaming Montage - Best Moments", "SomeGamer", 240),
     v("tame", "Tame Impala - The Less I Know The Better (Official Audio)", "Tame Impala", 216),
 ]
 PLAYLISTS = {
     "PLmusic": ["creep_mv", "zoo", "karma", "nosurprises", "brightside"],
     "PLjunk": ["zoo", "podcast", "lofi", "zoo"],
+    "PLobscure": ["zoo", "heeltoe_reupload", "csonka_reupload"],
 }
 BROKEN = set()        # video ids whose stream extraction fails
 
@@ -342,6 +372,13 @@ class FakeYTMusic:
 
     def get_watch_playlist(self, videoId=None, limit=25, **kwargs):
         self._check("get_watch_playlist", videoId=videoId, limit=limit)
+        if videoId in YTM_UGC_RADIO:
+            tracks = []
+            for vid, credited, title, vtype in YTM_UGC_RADIO[videoId]:
+                d = next(x for x in VIDEOS if x["id"] == vid)["duration"]
+                tracks.append({"videoId": vid, "title": title, "length": _mmss(d), "videoType": vtype,
+                               "artists": [{"name": credited, "id": "UC" + vid}]})
+            return {"tracks": tracks[:limit], "playlistId": "RDAMVM" + videoId, "lyrics": None}
         names = {vid: at for at, vid in YTM_SONGS.items()}
 
         def entry(vid):
@@ -475,12 +512,12 @@ def ytmusic():
 
 @pytest.fixture
 def services(http, yt_backend, ytmusic):
+    ytm = recommend.YTMusicRadio(client=ytmusic)
     return Services(
         youtube=youtube.YouTube(extract=yt_backend),
-        identifier=metadata.Identifier([metadata.Deezer(http), metadata.ITunes(http),
+        identifier=metadata.Identifier([metadata.Deezer(http), metadata.ITunes(http), ytm,
                                         metadata.MusicBrainz(http)]),
-        recommender=recommend.Recommender(recommend.YTMusicRadio(client=ytmusic),
-                                          fallback=metadata.Deezer(http)),
+        recommender=recommend.Recommender(ytm, fallback=metadata.Deezer(http)),
         make_source=lambda song: song.stream_url,
     )
 

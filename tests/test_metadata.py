@@ -177,9 +177,9 @@ async def test_musicbrainz_is_not_asked_when_a_streaming_catalog_has_the_album(i
     assert not [u for u, _ in http.calls if "musicbrainz" in u]
 
 
-async def test_musicbrainz_is_never_asked_about_single_tracks(identifier, http):
+async def test_musicbrainz_is_never_asked_about_typed_text(identifier, http):
     await identifier.identify_track("asdkjh qwlekj")
-    await identifier.identify_video({"title": "Some - Video", "channel": "x", "duration": 100})
+    await identifier.identify_track("action bronson heel toe")
     assert not [u for u, _ in http.calls if "musicbrainz" in u]
 
 
@@ -208,3 +208,94 @@ async def test_musicbrainz_gives_up_after_repeated_503s(identifier, http):
     assert (album.title, album.source) == ("Blue Chips 7000", "deezer")
     assert [t.title for t in album.tracks] == ["Wolfpack"]
     assert len([u for u, _ in http.calls if "musicbrainz" in u]) == 4      # 1 try + 3 retries
+
+
+
+# --------------------------- YouTube Music as a song source
+async def test_track_missing_from_catalogs_is_identified_by_youtube_music(identifier):
+    meta = await identifier.identify_track("action bronson baby blue")
+    assert (meta.artist, meta.title, meta.source) == ("Action Bronson", "Baby Blue", "ytmusic")
+    assert meta.video_id == "babyblue" and meta.duration == 200
+
+
+async def test_streaming_catalogs_still_answer_first(identifier, ytmusic):
+    meta = await identifier.identify_track("radiohead creep")
+    assert meta.source == "deezer"
+    assert not ytmusic.calls                       # YouTube Music not even asked
+
+
+async def test_title_only_is_not_settled_by_youtube_music(identifier):
+    # No popularity data there, same rule as iTunes: bare titles go via a YouTube search instead.
+    assert await identifier.identify_track("baby blue") is None
+
+
+async def test_reupload_of_a_youtube_music_only_song_is_confirmed(identifier):
+    info = {"title": "Action Bronson - Baby Blue (Official Audio)", "channel": "Fan Uploads", "duration": 201}
+    meta = await identifier.identify_video(info)
+    assert (meta.artist, meta.title, meta.source) == ("Action Bronson", "Baby Blue", "ytmusic")
+
+
+async def test_youtube_music_down_does_not_break_recognition(identifier, ytmusic):
+    ytmusic.down = True
+    assert await identifier.identify_track("action bronson baby blue") is None
+    assert (await identifier.identify_track("radiohead creep")).source == "deezer"
+
+
+# --------------------------- MusicBrainz as the last resort (seen live: "Heel Toe")
+HEEL_TOE = {"id": "heeltoe_reupload", "title": "Action Bronson - Heel Toe",
+            "channel": "Bliss Kids", "duration": 245, "categories": ["Music"]}
+
+
+def mb_calls(http):
+    return [p for u, p in http.calls if u.endswith("/recording")]
+
+
+async def test_song_only_musicbrainz_knows_is_confirmed_from_the_video_title(identifier, http):
+    meta = await identifier.identify_video(HEEL_TOE)
+    assert (meta.artist, meta.title, meta.source) == ("Action Bronson", "Heel Toe", "musicbrainz")
+    assert meta.duration == 245
+    assert meta.video_id == "heeltoe_reupload"       # radio will start from this exact video
+    assert len(mb_calls(http)) == 1
+
+
+async def test_musicbrainz_wrong_length_is_rejected(identifier):
+    assert await identifier.identify_video({**HEEL_TOE, "duration": 600}) is None
+
+
+async def test_musicbrainz_busy_is_retried(identifier, http):
+    # Seen live: the first request got a 503, the next one worked.
+    http.musicbrainz_503s = 2
+    meta = await identifier.identify_video(HEEL_TOE)
+    assert (meta.title, meta.source) == ("Heel Toe", "musicbrainz")
+    assert len(mb_calls(http)) == 3
+
+
+async def test_musicbrainz_down_plays_without_autoplay(identifier, http):
+    http.musicbrainz_503s = 99
+    assert await identifier.identify_video(HEEL_TOE) is None
+    assert len(mb_calls(http)) == 4                  # 1 try + 3 retries, then give up
+
+
+async def test_musicbrainz_skipped_when_not_allowed(identifier, http):
+    assert await identifier.identify_video(HEEL_TOE, slow_ok=False) is None
+    assert not mb_calls(http)
+
+
+async def test_musicbrainz_only_asked_about_artist_dash_title_titles(identifier, http):
+    await identifier.identify_video({"title": "Me at the zoo", "channel": "jawed", "duration": 19})
+    await identifier.identify_video({"title": "Heel Toe", "channel": "someone", "duration": 245})
+    assert not mb_calls(http)
+
+
+async def test_dash_shaped_junk_is_still_rejected(identifier, http):
+    info = {"title": "Gaming Montage - Best Moments", "channel": "SomeGamer", "duration": 240}
+    assert await identifier.identify_video(info) is None
+    assert len(mb_calls(http)) == 1                  # asked, and said no
+
+
+async def test_catalog_songs_never_reach_musicbrainz(identifier, http):
+    info = {"title": "The Killers - Mr. Brightside (Official Music Video)", "channel": "TheKillersVEVO",
+            "duration": 228, "id": "brightside"}
+    meta = await identifier.identify_video(info)
+    assert meta.source == "deezer" and meta.video_id is None
+    assert not mb_calls(http)
