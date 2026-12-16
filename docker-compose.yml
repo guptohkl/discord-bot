@@ -14,7 +14,7 @@ services:
     volumes:
       - ./logs:/app/logs
     labels:
-      - "net.unraid.docker.icon=https://image.pngaaa.com/758/6251758-middle.png"
+      - "net.unraid.docker.icon=https://raw.githubusercontent.com/guptohkl/discord-bot/main/unraid/icon.png"
       - "net.unraid.docker.webui=false"
     logging:
       driver: "json-file"

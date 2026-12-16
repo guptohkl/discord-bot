@@ -165,3 +165,15 @@ def test_template_points_at_this_repo_and_image():
     url = root.findtext("TemplateURL")
     assert url == "https://raw.githubusercontent.com/guptohkl/discord-bot/main/unraid/discord-music-bot.xml"
     assert root.findtext("Repository") == "ghcr.io/guptohkl/discord-bot:latest"
+
+
+def test_template_icon_is_the_transparent_png_in_this_repo():
+    import struct
+    root, _ = template()
+    assert root.findtext("Icon") == "https://raw.githubusercontent.com/guptohkl/discord-bot/main/unraid/icon.png"
+    with open(os.path.join(os.path.dirname(TEMPLATE), "icon.png"), "rb") as f:
+        head = f.read(29)
+    assert head[:8] == b"\x89PNG\r\n\x1a\n", "not a PNG"
+    width, height, _, colour_type = struct.unpack(">IIBB", head[16:26])
+    assert width == height, "icon should be square"
+    assert colour_type == 6, "icon must have an alpha channel (RGBA), or Unraid shows a solid background"

@@ -13,7 +13,7 @@
   <WebUI/>
   <!-- Unraid re-reads this file from here when the container is updated, adding any new settings with their defaults. -->
   <TemplateURL>https://raw.githubusercontent.com/guptohkl/discord-bot/main/unraid/discord-music-bot.xml</TemplateURL>
-  <Icon>https://image.pngaaa.com/758/6251758-middle.png</Icon>
+  <Icon>https://raw.githubusercontent.com/guptohkl/discord-bot/main/unraid/icon.png</Icon>
   <ExtraParams>--restart=unless-stopped</ExtraParams>
   <PostArgs/>
   <Requires>Your own Discord bot (Discord developer portal) with the Message Content Intent turned on. See unraid/SETUP.md in the project repo.</Requires>
