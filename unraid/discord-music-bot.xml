@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>discord-music-bot</Name>
+  <Repository>ghcr.io/guptohkl/discord-bot:latest</Repository>
+  <Registry>https://github.com/guptohkl/discord-bot/pkgs/container/discord-bot</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/guptohkl/discord-bot/issues</Support>
+  <Project>https://github.com/guptohkl/discord-bot</Project>
+  <Overview>Discord music bot. Plays songs, albums, YouTube links and playlists in voice channels, recognises what you asked for, and keeps going with similar songs (YouTube Music radio) when the queue runs out. Needs your own Discord bot token: see unraid/SETUP.md in the project repo.</Overview>
+  <Category>MediaServer:Music</Category>
+  <WebUI/>
+  <!-- Unraid re-reads this file from here when the container is updated, adding any new settings with their defaults. -->
+  <TemplateURL>https://raw.githubusercontent.com/guptohkl/discord-bot/main/unraid/discord-music-bot.xml</TemplateURL>
+  <Icon>https://image.pngaaa.com/758/6251758-middle.png</Icon>
+  <ExtraParams>--restart=unless-stopped</ExtraParams>
+  <PostArgs/>
+  <Requires>Your own Discord bot (Discord developer portal) with the Message Content Intent turned on. See unraid/SETUP.md in the project repo.</Requires>
+  <Config Name="Discord bot token" Target="DISCORD_TOKEN" Default="" Mode="" Description="Your bot's token from the Discord developer portal (your app &gt; Bot &gt; Reset Token). Required: the bot won't start without it." Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="Command prefix" Target="COMMAND_PREFIX" Default="!" Mode="" Description="What commands start with, e.g. ! for !play. Up to 5 characters, no spaces." Type="Variable" Display="always" Required="false" Mask="false">!</Config>
+  <Config Name="MusicBrainz contact" Target="MUSICBRAINZ_CONTACT" Default="" Mode="" Description="An email (or website) MusicBrainz can reach you at; it asks every app that uses it for one. Optional, but the log will remind you." Type="Variable" Display="always" Required="false" Mask="false"/>
+</Container>

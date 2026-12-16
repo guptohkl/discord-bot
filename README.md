@@ -15,7 +15,11 @@ Commands are unchanged, plus one new one (`/album`). Everything behind them was 
 | `recommend.py` | YouTube Music (autoplay radio, and song recognition), Deezer artist radio as backup. Replaced `lastfm.py`. |
 | `models.py` | `Song`, `TrackMeta`, etc. |
 | `diagnose.py` | Command-line tool: shows what the bot would do for an input. |
-| `tests/` | 222 offline tests. `tests/live/` holds 46 checks against the real services. |
+| `config.py` | Every setting, its default and its check. |
+| `start.sh` | Container entry point: upgrades yt-dlp and ytmusicapi, then starts the bot. |
+| `unraid/` | The Unraid template and `SETUP.md`, the install guide to give people. |
+| `.github/workflows/build.yml` | Builds, tests and publishes the image on every push to `main`. |
+| `tests/` | 242 offline tests. `tests/live/` holds 46 checks against the real services. |
 
 Delete `musicbrainz.py` (the old client). The `MUSICBRAINZ_*` variables in `.env` are still used: they identify the bot to MusicBrainz, which is now the mixtape fallback for `/album`.
 
@@ -103,41 +107,44 @@ Last.fm was dropped in December 2026: holding a Last.fm API key now requires a p
 
 ## Deploying
 
-From the folder with `docker-compose.yml`:
+The bot is published as a ready-made image, `ghcr.io/guptohkl/discord-bot`, and installed on Unraid from the template in `unraid/`. Your server downloads it like any other container instead of building it.
 
-```
-docker compose build
-```
-Rebuilds the image. Needed because the Python dependencies changed (MusicBrainz and fuzzywuzzy removed, pytest added) and there are new files to copy in.
+**How a change gets to the servers.** Push to `main` and GitHub Actions (`.github/workflows/build.yml`) builds the image on GitHub's servers, runs the offline tests inside it, and only if they pass publishes it as `:latest` plus a dated version (`2026.12.16-abc1234`). Every Unraid server running the template then shows "update ready". Watch a run, or see why one failed, in the repo's **Actions** tab; GitHub emails you when one fails. A failed run publishes nothing.
 
-```
-docker compose run --rm discord-music-bot python -m pytest
-```
-Runs the offline tests inside the new image, in a throwaway container (`--rm` deletes it afterwards). The bot is not started. Expect `222 passed, 46 skipped`.
+**Installing.** Follow `unraid/SETUP.md`: create a Discord bot, download the template, fill in the form.
 
-```
-docker compose run --rm discord-music-bot python -m pytest --live tests/live -v
-```
-Runs the live checks from the server's own network (see below). Takes a minute or two.
+**Settings.** All settings live in `config.py`, and each one except the Discord token has a default:
 
-```
-docker compose up -d
-```
-Starts the bot.
+| Setting | Default | If missing or wrong |
+|---|---|---|
+| `DISCORD_TOKEN` | (none) | The bot does not start; the log says what to fix. A token Discord rejects, or a disabled Message Content Intent, also stops it with a plain explanation. |
+| `COMMAND_PREFIX` | `/` (the template suggests `!`) | Blank uses the default. Spaces or more than 5 characters: warning, default used. |
+| `MUSICBRAINZ_CONTACT` | (none) | Warning; a placeholder contact is sent to MusicBrainz. |
+| `MUSICBRAINZ_APP_NAME`, `MUSICBRAINZ_VERSION` | `DiscordMusicBot`, `2.0` | Not in the template; set them as extra variables if wanted. |
+
+The log lists every setting at startup (the token only as `(set)`).
+
+**Adding a setting later.** Add it to `config.py` with a default, read it from `CONFIG`, and add a matching `<Config>` line to `unraid/discord-music-bot.xml`, in the same commit. The template's `TemplateURL` points at that file, so on each server's next update Unraid adds the new field with its default; existing values are untouched. `tests/test_config.py` fails (and so blocks publishing) if the template and `config.py` disagree. Never rename a setting: Unraid only adds fields, so keep accepting the old name.
+
+**Updating yt-dlp and ytmusicapi.** Both read YouTube's pages and break when YouTube changes them. The container upgrades them every time it starts (`start.sh`), so restarting the container picks up their fixes without a new image. If PyPI can't be reached, it starts with the versions already in the image.
+
+**Rolling back.** Edit the container and change the Repository to a dated version (`ghcr.io/guptohkl/discord-bot:2026.12.16-abc1234`; the list is on the package page on GitHub). Change it back to `:latest` to resume updates.
+
+**Running a local build.** `docker-compose.yml` still builds and runs the bot from your own copy of the code, for development.
 
 ## Tests
 
-**Offline (`python -m pytest`)** - 222 tests, about a second, no network, no token. Deezer, iTunes, MusicBrainz, YouTube Music, YouTube and the Discord voice connection are replaced with fakes that answer in the real response shapes. Covers every command end to end, the matching rules, autoplay, album playback order, stream refresh, failure handling and the fallbacks.
+**Offline (`python -m pytest`)** - 242 tests, about a second, no network, no token. Deezer, iTunes, MusicBrainz, YouTube Music, YouTube and the Discord voice connection are replaced with fakes that answer in the real response shapes. Covers every command end to end, the matching rules, autoplay, album playback order, stream refresh, failure handling and the fallbacks.
 
-**Live (`--live tests/live`)** - 46 checks against the real services: recognition of 13 messy song queries and 5 albums, each provider on its own, YouTube Music radio and Deezer artist radio, YouTube search shape, that the picked video is within 15 seconds of the real track length, link and playlist handling, and decoding 3 seconds of a real stream through ffmpeg. I could not run these from where the code was written (no access to those services), so **this is the run that matters**. If any fail, send me the output.
+**Live (`--live tests/live`)** - 46 checks against the real services: recognition of 13 messy song queries and 5 albums, each provider on its own, YouTube Music radio and Deezer artist radio, YouTube search shape, that the picked video is within 15 seconds of the real track length, link and playlist handling, and decoding 3 seconds of a real stream through ffmpeg. Run them from your own copy of the code before pushing anything that changes recognition or recommendations.
 
-**Diagnose** - when the bot picks something odd:
+**Diagnose** - when the bot picks something odd. From your own copy of the code (with the `.venv` active), or inside the running container on Unraid with `docker exec discord-music-bot` in front:
 
 ```
-docker compose run --rm discord-music-bot python diagnose.py play "creep radiohead"
-docker compose run --rm discord-music-bot python diagnose.py album "good kid maad city"
-docker compose run --rm discord-music-bot python diagnose.py link "https://www.youtube.com/watch?v=..."
-docker compose run --rm discord-music-bot python diagnose.py recs "radiohead creep"
+python diagnose.py play "creep radiohead"
+python diagnose.py album "good kid maad city"
+python diagnose.py link "https://www.youtube.com/watch?v=..."
+python diagnose.py recs "radiohead creep"
 ```
 Prints the identification, every YouTube candidate with its score, the pick, and the recommendations. `recs` shows the autoplay picks from YouTube Music radio and from the Deezer backup side by side, with links.
 

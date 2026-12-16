@@ -13,7 +13,6 @@ the two streaming catalogs lack.
 from __future__ import annotations
 
 import asyncio
-import os
 import re
 import time
 from collections import Counter
@@ -21,6 +20,7 @@ from itertools import zip_longest
 
 import aiohttp
 
+import config
 import matching
 from models import AlbumMeta, AlbumRef, TrackMeta
 
@@ -181,10 +181,7 @@ class MusicBrainz:
         self._lock = asyncio.Lock()
         self._last = 0.0
         # MusicBrainz asks for an identifying User-Agent with a contact.
-        self._headers = {"User-Agent": "{}/{} ( {} )".format(
-            os.getenv("MUSICBRAINZ_APP_NAME", "DiscordMusicBot"),
-            os.getenv("MUSICBRAINZ_VERSION", "2.0"),
-            os.getenv("MUSICBRAINZ_CONTACT", "noreply@example.com"))}
+        self._headers = {"User-Agent": config.load().musicbrainz_user_agent}
 
     async def _get(self, path, retries=True, **params):
         async with self._lock:

@@ -1,11 +1,12 @@
 import asyncio
-import os
 import random
+import sys
 
 import discord
 from discord.ext import commands
 from dotenv import load_dotenv
 
+import config
 import metadata
 import recommend
 import youtube
@@ -14,13 +15,13 @@ from player import AUTOPLAY, GuildPlayer, Services
 
 ### SETUP ###
 load_dotenv()
-TOKEN = os.getenv('DISCORD_TOKEN')
+CONFIG = config.load()   # every setting, with defaults; checked and logged at startup
 
 intents = discord.Intents.default()
 intents.message_content = True
 intents.voice_states = True
 
-bot = commands.Bot(command_prefix='/', intents=intents, help_command=None)
+bot = commands.Bot(command_prefix=CONFIG.prefix, intents=intents, help_command=None)
 
 RECOMMENDER_NAMES = {"ytmusic": "YouTube Music", "deezer": "Deezer"}
 QUEUE_DISPLAY_LIMIT = 15   # Discord embeds cap out at 4096 characters
@@ -229,7 +230,7 @@ async def on_command_error(ctx, error):
     if isinstance(error, (commands.CheckFailure, commands.CommandNotFound)):
         return  # the check already replied / not one of ours
     if isinstance(error, commands.UserInputError):
-        usage = f"/{ctx.command.qualified_name} {ctx.command.signature}".strip()
+        usage = f"{CONFIG.prefix}{ctx.command.qualified_name} {ctx.command.signature}".strip()
         await ctx.send(embed=create_embed("Invalid Command", f"Usage: `{usage}`", discord.Color.red()))
         return
     print(f"[command error] {ctx.command}: {error!r}")
@@ -315,7 +316,7 @@ async def play_search(ctx, player, search):
 
 
 async def play_link(ctx, player, url):
-    """/play <url>: a single video or a playlist."""
+    """play <url>: a single video or a playlist."""
     try:
         kind, info = await services.youtube.fetch_url(url)
     except Exception as e:
@@ -555,20 +556,42 @@ async def autoplay(ctx):
 async def help(ctx):
     embed = create_embed("BIG CHINA Command List", "Available commands:", color=discord.Color.gold())
 
-    embed.add_field(name="/album <album name>", value="Queue a full album, then autoplay similar tracks", inline=False)
-    embed.add_field(name="/bump <position>", value="Move a song to the top of the queue", inline=False)
-    embed.add_field(name="/clear", value="Clear the entire queue", inline=False)
-    embed.add_field(name="/disconnect", value="Disconnect bot from voice channel", inline=False)
-    embed.add_field(name="/play <song/url>", value="Play a song, video or playlist, or add it to queue", inline=False)
-    embed.add_field(name="/queue", value="Show the current queue and autoplay queue", inline=False)
-    embed.add_field(name="/remove <position>", value="Remove a song at the specified position", inline=False)
-    embed.add_field(name="/shuffle", value="Shuffle the queue", inline=False)
-    embed.add_field(name="/skip", value="Skip the current song", inline=False)
+    p = CONFIG.prefix
+    for usage, text in [
+        ("album <album name>", "Queue a full album, then autoplay similar tracks"),
+        ("bump <position>", "Move a song to the top of the queue"),
+        ("clear", "Clear the entire queue"),
+        ("disconnect", "Disconnect bot from voice channel"),
+        ("play <song/url>", "Play a song, video or playlist, or add it to queue"),
+        ("queue", "Show the current queue and autoplay queue"),
+        ("remove <position>", "Remove a song at the specified position"),
+        ("shuffle", "Shuffle the queue"),
+        ("skip", "Skip the current song"),
+    ]:
+        embed.add_field(name=f"{p}{usage}", value=text, inline=False)
 
-    embed.set_footer(text="Use / before each command")
+    embed.set_footer(text=f"Use {p} before each command")
 
     await ctx.send(embed=embed)
 
 
+def main():
+    """Check the settings, then connect. Exits with a plain-English reason if it can't."""
+    if not config.report(CONFIG):
+        print("[config] Fix the setting(s) above (in Unraid: Docker tab > the bot > Edit), then start it again.")
+        sys.exit(1)
+    try:
+        bot.run(CONFIG.token)
+    except discord.LoginFailure:
+        print("[config] ERROR: Discord rejected DISCORD_TOKEN. Copy it again from the Bot page of the "
+              "Discord developer portal (Reset Token gives a new one).")
+        sys.exit(1)
+    except discord.PrivilegedIntentsRequired:
+        print("[config] ERROR: Discord refused the connection because the bot's Message Content Intent "
+              "is off. Turn it on: Discord developer portal > your app > Bot > Privileged Gateway "
+              "Intents > Message Content Intent.")
+        sys.exit(1)
+
+
 if __name__ == "__main__":
-    bot.run(TOKEN)
+    main()

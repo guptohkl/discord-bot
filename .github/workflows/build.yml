@@ -1,0 +1,45 @@
+# Runs on GitHub's servers on every push to main (or by hand from the Actions tab):
+# build the image, run the tests inside it, and only if they pass, publish it to
+# ghcr.io/<owner>/<repo>. Unraid sees the new :latest and shows "update ready".
+name: Build and publish
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:          # adds a "Run workflow" button in the Actions tab
+
+# A newer push cancels a run still in progress; only the newest code is published.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+# The temporary login GitHub gives each run: read the code, publish images.
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+
+      - name: Build the image
+        run: docker build -t bot:candidate .
+
+      - name: Run the tests inside the image
+        run: docker run --rm bot:candidate python -m pytest -q -p no:cacheprovider
+
+      - name: Log in to GitHub's container registry
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Publish as :latest and as a dated version
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          VERSION="$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}"
+          for TAG in latest "$VERSION"; do
+            docker tag bot:candidate "$IMAGE:$TAG"
+            docker push "$IMAGE:$TAG"
+          done
+          echo "Published $IMAGE:latest and $IMAGE:$VERSION" >> "$GITHUB_STEP_SUMMARY"

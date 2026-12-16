@@ -310,7 +310,9 @@ async def test_ping_autoplay_help(botmod, ctx):
     assert ctx.last.title == "Autoplay"
     await run(botmod, "help", ctx)
     names = [f.name for f in ctx.last.fields]
-    assert names == sorted(names) and "/album <album name>" in names and len(names) == 9
+    p = botmod.CONFIG.prefix
+    assert names == sorted(names) and f"{p}album <album name>" in names and len(names) == 9
+    assert ctx.last.footer.text == f"Use {p} before each command"
 
 
 async def test_every_command_is_registered(botmod):
@@ -330,7 +332,8 @@ async def test_voice_channel_check(botmod):
 async def test_bad_arguments_get_a_usage_message(botmod, ctx):
     ctx.command = botmod.bot.get_command("remove")
     await botmod.on_command_error(ctx, commands.BadArgument("not a number"))
-    assert ctx.last.title == "Invalid Command" and "/remove <position>" in ctx.last.description
+    assert ctx.last.title == "Invalid Command"
+    assert f"{botmod.CONFIG.prefix}remove <position>" in ctx.last.description
     before = len(ctx.sent)
     await botmod.on_command_error(ctx, commands.CheckFailure())
     assert len(ctx.sent) == before

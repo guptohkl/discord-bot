@@ -1,11 +1,13 @@
+# For running a locally built copy (development). On Unraid, use the template
+# in unraid/ instead: it runs the published image and gets update notices.
 services:
   discord-music-bot:
     build: .
-    command: sh -c "pip install --upgrade --no-cache-dir yt-dlp && python -u bot.py"
     container_name: discord-bot
     restart: unless-stopped
     environment:
       - DISCORD_TOKEN=${DISCORD_TOKEN}
+      - COMMAND_PREFIX=${COMMAND_PREFIX:-/}
       - MUSICBRAINZ_APP_NAME=${MUSICBRAINZ_APP_NAME}
       - MUSICBRAINZ_VERSION=${MUSICBRAINZ_VERSION}
       - MUSICBRAINZ_CONTACT=${MUSICBRAINZ_CONTACT}

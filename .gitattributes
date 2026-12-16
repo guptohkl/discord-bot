@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Shell scripts run inside Linux containers: always LF, even if checked out on Windows
+*.sh text eol=lf
