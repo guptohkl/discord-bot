@@ -259,3 +259,75 @@ async def test_can_play_again_after_stop(player):
     player.queue.append(url_song("paranoid"))
     await player.ensure_playing()
     assert played_ids(player.voice) == ["paranoid"]
+
+
+class PrimedSource:
+    """An audio source like the real one: must be primed before playing."""
+    def __init__(self, song, log, fail=False, gate=None):
+        self.song, self.log, self.fail, self.gate = song, log, fail, gate
+        self.closed = False
+
+    def prime(self):
+        self.log.append(("prime", self.song.title))
+        if self.gate:
+            self.gate.wait(5)
+        if self.fail:
+            raise RuntimeError("yt-dlp never produced audio")
+
+    def cleanup(self):
+        self.closed = True
+
+
+async def test_song_is_primed_before_discord_starts_its_clock(player, monkeypatch):
+    log = []
+    real_play = player.voice.play
+    monkeypatch.setattr(player.voice, "play", lambda src, after=None: (log.append(("play", src.song.title)),
+                                                                        real_play(src, after)))
+    player.services.make_source = lambda song: PrimedSource(song, log)
+    player.queue.append(url_song("karma"))
+    await player.ensure_playing()
+    assert [step for step, _ in log] == ["prime", "play"]
+
+
+async def test_song_that_never_starts_is_skipped(player, events):
+    sources = []
+
+    def make(song):
+        sources.append(PrimedSource(song, [], fail=len(sources) == 0))
+        return sources[-1]
+    player.services.make_source = make
+    player.queue += [url_song("karma"), url_song("paranoid")]
+    await player.ensure_playing()
+    assert sources[0].closed and player.voice.played == [sources[1]]
+    assert events[0] == ("error", {"title": "Skipping Track", "text": f"Couldn't start **{sources[0].song.title}**"})
+
+
+async def test_disconnect_while_a_song_is_starting_does_not_play_it(player):
+    import asyncio
+    import threading
+    gate = threading.Event()
+    made = []
+    player.services.make_source = lambda song: made.append(PrimedSource(song, [], gate=gate)) or made[-1]
+    player.queue.append(url_song("karma"))
+    starting = asyncio.create_task(player.ensure_playing())
+    while not made:
+        await asyncio.sleep(0.01)
+    await player.stop()
+    gate.set()
+    await starting
+    assert made[0].closed and player.voice.played == [] and player.current is None
+
+
+async def test_priming_gives_up_after_the_timeout(player, events, monkeypatch):
+    import threading
+    import player as player_mod
+    monkeypatch.setattr(player_mod, "PRIME_TIMEOUT", 0.2)
+    gate = threading.Event()
+    made = []
+    player.services.make_source = lambda song: made.append(
+        PrimedSource(song, [], gate=gate if not made else None)) or made[-1]
+    player.queue += [url_song("karma"), url_song("paranoid")]
+    await player.ensure_playing()
+    gate.set()
+    assert made[0].closed and player.voice.played == [made[1]]
+    assert events[0][1]["title"] == "Skipping Track"

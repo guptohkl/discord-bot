@@ -16,10 +16,11 @@ Commands are unchanged, plus one new one (`/album`). Everything behind them was 
 | `models.py` | `Song`, `TrackMeta`, etc. |
 | `diagnose.py` | Command-line tool: shows what the bot would do for an input. |
 | `config.py` | Every setting, its default and its check. |
+| `audiowatch.py` | Logs a line whenever audio played sped up, and why (see *Sped-up audio* below). |
 | `start.sh` | Container entry point: upgrades yt-dlp and ytmusicapi, then starts the bot. |
 | `unraid/` | The Unraid template and `SETUP.md`, the install guide to give people. |
 | `.github/workflows/build.yml` | Builds, tests and publishes the image on every push to `main`. |
-| `tests/` | 252 offline tests. `tests/live/` holds 52 checks against the real services. |
+| `tests/` | 275 offline tests. `tests/live/` holds 52 checks against the real services. |
 
 Delete `musicbrainz.py` (the old client). The `MUSICBRAINZ_*` variables in `.env` are still used: they identify the bot to MusicBrainz, which is now the mixtape fallback for `/album`.
 
@@ -138,7 +139,7 @@ The log lists every setting at startup (the token only as `(set)`).
 
 ## Tests
 
-**Offline (`python -m pytest`)** - 252 tests, about a second, no network, no token. Deezer, iTunes, MusicBrainz, YouTube Music, YouTube and the Discord voice connection are replaced with fakes that answer in the real response shapes. Covers every command end to end, the matching rules, autoplay, album playback order, stream refresh, failure handling and the fallbacks.
+**Offline (`python -m pytest`)** - 275 tests, about ten seconds, no network, no token. Deezer, iTunes, MusicBrainz, YouTube Music, YouTube and the Discord voice connection are replaced with fakes that answer in the real response shapes. Covers every command end to end, the matching rules, autoplay, album playback order, stream refresh, failure handling and the fallbacks.
 
 **Live (`--live tests/live`)** - 52 checks against the real services: recognition of 13 messy song queries and 5 albums, each provider on its own, YouTube Music radio and Deezer artist radio, YouTube search shape, that the picked video is within 15 seconds of the real track length, link and playlist handling, and decoding 3 seconds of a real stream through ffmpeg. Run them from your own copy of the code before pushing anything that changes recognition or recommendations.
 
@@ -161,6 +162,26 @@ Prints the identification, every YouTube candidate with its score, the pick, and
 5. `/play <YouTube link to a song>` - Identified, Autoplay ✅. `/play <link to a non-music video>` - plays, Autoplay ❌.
 6. `/play <playlist link>` - "Playlist Queued" with an Autoplay line.
 7. `/shuffle`, `/bump 2`, `/remove 1`, `/clear`, then `/disconnect`.
+
+## Sped-up audio
+
+discord.py sends a 20 ms packet of audio every 20 ms. If it is held up, it
+doesn't skip ahead: it sends the packets it missed back to back, and listeners
+hear that stretch sped up. Two things were found and fixed or watched:
+
+- **Every song's start.** discord.py started its clock before the first audio
+  existed, then rushed the startup delay out (0.4 s locally, more from
+  YouTube). The player now waits for the first audio before starting the song.
+- **Anything else** is logged, one line per audible speed-up:
+
+  ```
+  [audio 15:40:12] J. Cole - Winter Storm Freestyle: 0.5s played sped up (fell 0.48s behind: waiting for audio 0.48s, bot busy 0.00s)
+  ```
+
+  *waiting for audio* means yt-dlp/ffmpeg hadn't delivered yet (a slow or
+  stalled download). *bot busy* means the audio was ready but the bot's audio
+  thread didn't get to run (the server's CPU busy). Speed-ups heard with no
+  such line came from the network between the bot and Discord, or Discord itself.
 
 ## Tuning knobs
 

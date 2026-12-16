@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import pytest
 
 import youtube
@@ -284,6 +285,47 @@ def test_yt_dlp_is_not_hit_by_ctrl_c(monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: seen.update(kw) or object())
     youtube.open_stream(Song(title="x", url="https://www.youtube.com/watch?v=x"), fresh=True)
     assert seen.get("start_new_session") is True
+
+
+@needs_ffmpeg
+def test_priming_waits_for_the_first_audio_and_hands_it_over_first(botmod, monkeypatch):
+    # discord.py starts its clock at play(); audio still on its way then is
+    # rushed out afterwards, and the song's start sounds sped up.
+    monkeypatch.setattr(youtube, "stream_command", lambda args, fmt: [
+        sys.executable, "-c", "import time; time.sleep(0.5); exec(" + repr(ENDLESS_AUDIO[2]) + ")"])
+    logs = []
+    source = botmod.YtDlpAudio(Song(title="Slow Starter", url="https://www.youtube.com/watch?v=x", info=FAKE_INFO))
+    source._watch._log = logs.append
+    try:
+        source.prime()                                     # waits out the slow start
+        source.prime()                                     # harmless if called again
+        started = time.perf_counter()
+        frames = []
+        for n in range(100):                               # play 2 s at Discord's pace
+            frames.append(source.read())
+            time.sleep(max(0, started + 0.02 * (n + 1) - time.perf_counter()))
+    finally:
+        source.cleanup()
+    assert all(len(f) == 3840 for f in frames)
+    assert logs == []                                      # no sped-up start
+
+
+@needs_ffmpeg
+def test_unprimed_slow_start_is_logged_as_a_speed_up(botmod, monkeypatch):
+    monkeypatch.setattr(youtube, "stream_command", lambda args, fmt: [
+        sys.executable, "-c", "import time; time.sleep(0.5); exec(" + repr(ENDLESS_AUDIO[2]) + ")"])
+    logs = []
+    source = botmod.YtDlpAudio(Song(title="Slow Starter", url="https://www.youtube.com/watch?v=x", info=FAKE_INFO))
+    source._watch._log = logs.append
+    start, loops = time.perf_counter(), 0
+    try:
+        for _ in range(100):                               # discord.py's loop, as it really paces
+            source.read()
+            loops += 1
+            time.sleep(max(0, 0.02 + (start + 0.02 * loops - time.perf_counter())))
+    finally:
+        source.cleanup()
+    assert len(logs) == 1 and "Slow Starter" in logs[0] and "waiting for audio" in logs[0]
 
 
 def test_image_has_a_javascript_runtime_for_yt_dlp():

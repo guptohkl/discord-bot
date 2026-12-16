@@ -18,6 +18,13 @@ from youtube import pick_best, video_id_of
 AUTOPLAY = "Autoplay"
 AUTOPLAY_BUFFER = 2          # autoplay songs kept looked-up ahead of time
 QUICK_FAIL_SECONDS = 15      # a song failing sooner than this is retried once with a fresh link
+PRIME_TIMEOUT = 30          # seconds to wait for a song's first audio before giving up
+
+
+def _close(source):
+    cleanup = getattr(source, "cleanup", None)
+    if cleanup is not None:
+        cleanup()
 MAX_FILL_ATTEMPTS = 12       # YouTube lookups per refill before giving up
 
 
@@ -144,8 +151,25 @@ class GuildPlayer:
                     self.current = None
                     return
                 try:
-                    self.voice.play(self.services.make_source(song), after=self._after(gen))
+                    source = await self._open_source(song)
+                except asyncio.CancelledError:
+                    self.current = None
+                    raise
                 except Exception as e:
+                    if gen != self._gen:
+                        return
+                    self.current = None
+                    print(f"[player] couldn't start {song.title}: {e!r}")
+                    await self._emit("error", title="Skipping Track", text=f"Couldn't start **{song.title}**")
+                    continue                    # on to the next song
+                if gen != self._gen or not self._voice_ready():   # stopped while it was starting
+                    _close(source)
+                    self.current = None
+                    return
+                try:
+                    self.voice.play(source, after=self._after(gen))
+                except Exception as e:
+                    _close(source)
                     self.current = None
                     print(f"[player] voice.play failed: {e!r}")
                     await self._emit("error", title="Playback Error", text=str(e))
@@ -162,6 +186,19 @@ class GuildPlayer:
         if announce:
             await self._emit("autoplay", song=started)
         self._background(self._after_start())
+
+    async def _open_source(self, song):
+        """Create the song's audio and wait for its first sound, so discord.py's
+        clock starts with audio ready (otherwise the start plays sped up)."""
+        source = self.services.make_source(song)
+        prime = getattr(source, "prime", None)
+        if prime is not None:
+            try:
+                await asyncio.wait_for(asyncio.to_thread(prime), PRIME_TIMEOUT)
+            except BaseException:
+                _close(source)                  # also unblocks the waiting thread
+                raise
+        return source
 
     def _after(self, gen):
         """Callback discord.py runs (on its audio thread) when a track ends."""

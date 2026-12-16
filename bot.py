@@ -7,6 +7,7 @@ import discord
 from discord.ext import commands
 from dotenv import load_dotenv
 
+import audiowatch
 import config
 import metadata
 import recommend
@@ -42,6 +43,8 @@ class YtDlpAudio(discord.FFmpegPCMAudio):
     """
 
     def __init__(self, song):
+        self._watch = audiowatch.AudioWatch(song.title)
+        self._primed, self._was_primed = None, False
         # A song being retried after failing at once gets the from-scratch path.
         self._ytdlp, self._info_path = youtube.open_stream(song, fresh=song.retried)
         try:
@@ -63,11 +66,34 @@ class YtDlpAudio(discord.FFmpegPCMAudio):
             # stops, yt-dlp is told at once instead of writing into nothing.
             self._ytdlp.stdout.close()
 
+    def prime(self):
+        """Wait (off the event loop) for the song's first audio.
+
+        discord.py starts its 20 ms-per-packet clock when playback starts. If
+        the first audio is still a second away (yt-dlp starting up), it then
+        rushes that second out to catch up, and the song's start plays sped up.
+        Calling this before handing the song to discord.py avoids that.
+        """
+        if not self._was_primed:
+            self._was_primed = True
+            self._primed = super().read()
+
+    def read(self):
+        self._watch.before_read()
+        if self._primed is not None:
+            data, self._primed = self._primed, None
+        else:
+            data = super().read()
+        self._watch.after_read()
+        return data
+
     def cleanup(self):
+        if getattr(self, "_watch", None):
+            self._watch.close()
         # yt-dlp first: it's the one writing, so stopping it first means it
         # never writes into an ffmpeg that's already gone (which made it print
         # "ERROR: unable to write data: Broken pipe" on some skips).
-        proc, path = self._ytdlp, self._info_path
+        proc, path = getattr(self, "_ytdlp", None), getattr(self, "_info_path", None)
         self._ytdlp = self._info_path = None
         try:
             youtube.close_stream(proc, path)        # stops yt-dlp, removes its temp file
