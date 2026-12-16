@@ -1,4 +1,7 @@
-FROM python:3.12-slim
+# The official Python image, from AWS's public mirror of Docker Hub's official
+# images: the same image, but GitHub's builds don't depend on Docker Hub's
+# sign-in, which kept failing with "401 Unauthorized".
+FROM public.ecr.aws/docker/library/python:3.12-slim
 
 # Links the published image to its GitHub repo (shown on the package page)
 LABEL org.opencontainers.image.source="https://github.com/guptohkl/discord-bot" \
