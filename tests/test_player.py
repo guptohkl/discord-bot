@@ -84,10 +84,49 @@ async def test_fresh_stream_url_is_not_refetched(player, yt_backend):
 async def test_playback_error_is_reported_and_queue_continues(player, events):
     player.queue += [url_song("karma"), url_song("paranoid")]
     await player.ensure_playing()
-    player.voice.finish(error=RuntimeError("ffmpeg died"))
+    player.voice.finish(error=RuntimeError("ffmpeg died"))      # first failure: silent retry
+    await settle()
+    player.voice.finish(error=RuntimeError("ffmpeg died"))      # fails again: report and move on
     await settle()
     assert ("error", {"title": "Playback Error", "text": "ffmpeg died"}) in events
+    assert played_ids(player.voice) == ["karma", "karma", "paranoid"]
+
+
+async def test_song_refused_at_start_is_retried_once_with_a_fresh_link(player, events):
+    # Seen live: YouTube refused a link (403) the moment ffmpeg opened it.
+    player.queue += [url_song("karma"), url_song("paranoid")]
+    await player.ensure_playing()
+    first_link = player.voice.played[0]
+    player.voice.finish(error=RuntimeError("Server returned 403 Forbidden"))
+    await settle()
+    assert played_ids(player.voice) == ["karma", "karma"]
+    assert player.voice.played[1] != first_link                   # a newly fetched link
+    assert not [e for e in events if e[0] == "error"]             # nobody was bothered
+    assert [s.url.rsplit("=", 1)[1] for s in player.queue] == ["paranoid"]
+
+
+async def test_failure_late_in_a_song_is_not_retried(player, events):
+    player.queue += [url_song("karma"), url_song("paranoid")]
+    await player.ensure_playing()
+    player._started_at -= 120                                     # it had been playing 2 minutes
+    player.voice.finish(error=RuntimeError("connection reset"))
+    await settle()
     assert played_ids(player.voice) == ["karma", "paranoid"]
+    assert events[0][0] == "error"
+
+
+async def test_retried_autoplay_song_is_not_announced_twice(player, events):
+    player.queue.append(url_song("creep_topic", CREEP))
+    await player.ensure_playing()
+    player.set_seeds([CREEP])
+    await settle()
+    player.voice.finish()                                         # autoplay song starts
+    await settle()
+    announced = len([e for e in events if e[0] == "autoplay"])
+    player.voice.finish(error=RuntimeError("403"))                # refused at start
+    await settle()
+    assert len([e for e in events if e[0] == "autoplay"]) == announced
+    assert played_ids(player.voice)[-1] == played_ids(player.voice)[-2]
 
 
 async def test_nothing_plays_without_a_voice_connection(player):

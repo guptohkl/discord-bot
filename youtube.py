@@ -13,7 +13,12 @@ Two changes from the old bot matter most:
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import re
+import subprocess
+import sys
+import tempfile
 
 import yt_dlp
 
@@ -44,6 +49,63 @@ def video_id_of(url: str | None) -> str | None:
     """ "https://www.youtube.com/watch?v=4Ykaf5lgHb0" -> "4Ykaf5lgHb0"."""
     m = _VIDEO_ID.search(url or "")
     return m.group(1) if m else None
+
+
+# ---------------------------------------------------------------------------
+# Playback. YouTube refuses its audio links when ffmpeg fetches them directly
+# (measured: 0 of 15), but serves them when yt-dlp downloads them (15 of 15),
+# so yt-dlp does the downloading and pipes the audio into ffmpeg.
+# ---------------------------------------------------------------------------
+def stream_command(source_args: list[str], format_id: str) -> list[str]:
+    """yt-dlp, writing the chosen format to stdout. Errors go to the log."""
+    return [sys.executable, "-m", "yt_dlp", "--quiet", "--no-warnings", "--no-playlist",
+            "--no-part", "-f", format_id, "-o", "-", *source_args]
+
+
+def open_stream(song: Song, fresh: bool = False):
+    """Start yt-dlp downloading `song` to a pipe. Returns (process, temp_file).
+
+    Normally yt-dlp is handed the details we already extracted (quick start).
+    With `fresh`, it extracts the video from scratch itself: slower to start,
+    used as the retry when a song fails at once.
+    """
+    if fresh or not song.info:
+        args, path, fmt = [song.url], None, "bestaudio/best"
+        print(f"[stream] {song.title}: yt-dlp fetching from scratch")
+    else:
+        fd, path = tempfile.mkstemp(prefix="song-", suffix=".info.json")
+        with os.fdopen(fd, "w") as f:
+            json.dump(song.info, f)
+        args, fmt = ["--load-info-json", path], song.info.get("format_id") or "bestaudio/best"
+    # Its own session: Ctrl+C in the terminal goes to the bot only (which then
+    # stops yt-dlp itself) instead of also making yt-dlp print "Interrupted by user".
+    proc = subprocess.Popen(stream_command(args, fmt), stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, start_new_session=True)
+    return proc, path
+
+
+def stop_stream(proc):
+    """Stop a yt-dlp download; it would otherwise wait forever on a full pipe."""
+    if proc is not None:
+        if proc.poll() is None:
+            proc.kill()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            pass
+
+
+def close_stream(proc, path):
+    """Stop a yt-dlp download and tidy up its pipe and temp file."""
+    stop_stream(proc)
+    if proc is not None:
+        if proc.stdout:
+            proc.stdout.close()
+    if path:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
 
 
 def is_url(text: str) -> bool:

@@ -334,7 +334,7 @@ class FakeYouTubeBackend:
         if vid["id"] in BROKEN:
             raise RuntimeError("Video unavailable")
         return {**vid, "webpage_url": self._url(vid["id"]),
-                "url": f"https://stream.example/{vid['id']}?n={len(self.calls)}"}
+                "url": f"https://stream.example/{vid['id']}?n={len(self.calls)}", "format_id": "251"}
 
     @staticmethod
     def _url(vid):

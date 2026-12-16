@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -16,6 +17,7 @@ from youtube import pick_best, video_id_of
 
 AUTOPLAY = "Autoplay"
 AUTOPLAY_BUFFER = 2          # autoplay songs kept looked-up ahead of time
+QUICK_FAIL_SECONDS = 15      # a song failing sooner than this is retried once with a fresh link
 MAX_FILL_ATTEMPTS = 12       # YouTube lookups per refill before giving up
 
 
@@ -51,6 +53,7 @@ class GuildPlayer:
         self._fill_task: asyncio.Task | None = None
         self._tasks: set[asyncio.Task] = set()
         self._loop = None
+        self._started_at = 0.0
 
     # ------------------------------------------------------------------ utils
     def _voice_ready(self) -> bool:
@@ -148,6 +151,7 @@ class GuildPlayer:
                     await self._emit("error", title="Playback Error", text=str(e))
                     return
                 started = song
+                self._started_at = time.monotonic()
                 break
 
         if started.meta:
@@ -168,7 +172,19 @@ class GuildPlayer:
     async def _on_track_end(self, error, gen):
         if gen != self._gen:
             return                              # the session this belonged to was stopped
+        song = self.current
         if error:
+            quick = song is not None and time.monotonic() - self._started_at < QUICK_FAIL_SECONDS
+            if quick and not song.retried:
+                # Usually YouTube refusing that particular link (403). A freshly
+                # fetched link normally works, so try once more before skipping.
+                print(f"[player] {song.title} failed to start ({error}); retrying with a fresh link")
+                song.retried = True
+                song.stream_url = None
+                self.current = None
+                self.queue.insert(0, song)
+                await self._advance()
+                return
             print(f"[player] playback error: {error}")
             await self._emit("error", title="Playback Error", text=str(error))
         self.current = None

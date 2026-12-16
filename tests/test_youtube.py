@@ -1,4 +1,9 @@
 """Choosing which YouTube upload to play, and the yt-dlp wrapper."""
+import json
+import os
+import shutil
+import subprocess
+import sys
 import pytest
 
 import youtube
@@ -135,3 +140,160 @@ def test_video_id_of():
     assert youtube.video_id_of("https://youtu.be/4Ykaf5lgHb0?t=3") == "4Ykaf5lgHb0"
     assert youtube.video_id_of("https://www.youtube.com/watch?list=PLx&v=4Ykaf5lgHb0") == "4Ykaf5lgHb0"
     assert youtube.video_id_of(None) is None and youtube.video_id_of("not a url") is None
+
+
+
+# ------------------------------------------------------- playback: yt-dlp -> ffmpeg
+REAL_POPEN = subprocess.Popen
+FAKE_INFO = {"id": "karma", "format_id": "251", "url": "https://stream.example/karma", "title": "Karma Police"}
+
+
+def fake_wav_writer(seconds=2):
+    """A stand-in for yt-dlp: writes a WAV file of silence to stdout."""
+    code = ("import io,sys,wave;b=io.BytesIO();w=wave.open(b,'wb');w.setnchannels(2);w.setsampwidth(2);"
+            f"w.setframerate(48000);w.writeframes(bytes(48000*4*{seconds}));w.close();"
+            "sys.stdout.buffer.write(b.getvalue())")
+    return [sys.executable, "-c", code]
+
+
+async def test_resolve_keeps_the_full_result_for_yt_dlp(services):
+    song = Song(title="x", url="https://www.youtube.com/watch?v=karma")
+    await services.youtube.resolve(song)
+    assert song.info["id"] == "karma" and song.info["url"] == song.stream_url
+
+
+def test_normal_start_hands_yt_dlp_the_details_already_fetched(monkeypatch):
+    seen = {}
+
+    def fake_popen(cmd, **kw):
+        seen["cmd"] = cmd
+        with open(cmd[cmd.index("--load-info-json") + 1]) as f:
+            seen["info"] = json.load(f)
+        return REAL_POPEN([sys.executable, "-c", "pass"], stdout=subprocess.PIPE)
+    monkeypatch.setattr(youtube.subprocess, "Popen", fake_popen)
+    song = Song(title="Karma Police", url="https://www.youtube.com/watch?v=karma", info=FAKE_INFO)
+    proc, path = youtube.open_stream(song)
+    youtube.close_stream(proc, path)
+    cmd = seen["cmd"]
+    assert cmd[1:3] == ["-m", "yt_dlp"] and cmd[cmd.index("-f") + 1] == "251"
+    assert cmd[cmd.index("-o") + 1] == "-" and song.url not in cmd
+    assert seen["info"] == FAKE_INFO
+    assert not os.path.exists(path)                               # temp file tidied up
+
+
+def test_retry_makes_yt_dlp_fetch_from_scratch(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(youtube.subprocess, "Popen",
+                        lambda cmd, **kw: seen.setdefault("cmd", cmd) and
+                        REAL_POPEN([sys.executable, "-c", "pass"], stdout=subprocess.PIPE))
+    song = Song(title="x", url="https://www.youtube.com/watch?v=karma", info=FAKE_INFO)
+    proc, path = youtube.open_stream(song, fresh=True)
+    youtube.close_stream(proc, path)
+    assert path is None and "--load-info-json" not in seen["cmd"]
+    assert seen["cmd"][-1] == song.url and seen["cmd"][seen["cmd"].index("-f") + 1] == "bestaudio/best"
+
+
+needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+
+
+@needs_ffmpeg
+def test_discord_gets_audio_through_the_pipe(botmod, monkeypatch):
+    monkeypatch.setattr(youtube, "stream_command", lambda args, fmt: fake_wav_writer(2))
+    song = Song(title="x", url="https://www.youtube.com/watch?v=karma", info=FAKE_INFO)
+    source = botmod.YtDlpAudio(song)
+    try:
+        frames = [source.read() for _ in range(50)]               # 1 second of Discord audio
+    finally:
+        source.cleanup()
+    assert all(len(f) == 3840 for f in frames)                    # 20 ms of 48 kHz stereo PCM each
+
+
+ENDLESS_AUDIO = [sys.executable, "-c",
+                 "import struct,sys\n"
+                 "h=b'RIFF'+struct.pack('<I',0xFFFFFFF0)+b'WAVEfmt '+struct.pack('<IHHIIHH',16,1,2,48000,192000,4,16)"
+                 "+b'data'+struct.pack('<I',0xFFFFFFC0)\n"
+                 "sys.stdout.buffer.write(h)\n"
+                 "while True: sys.stdout.buffer.write(bytes(65536))"]
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("round_", range(4))
+def test_skipping_mid_song_is_instant_and_quiet(botmod, monkeypatch, round_):
+    # Seen live: skipping while ffmpeg still had audio queued left discord.py's
+    # feeding thread stuck, the skip took 2 s, and the thread printed a traceback;
+    # then on Python 3.14, a BrokenPipeError from that thread closing the pipe.
+    import threading
+    import time
+    errors = []
+    monkeypatch.setattr(threading, "excepthook", lambda a: errors.append(a.exc_value))
+    # Seen live too: "Exception ignored while finalizing file ... BrokenPipeError",
+    # from audio left in the pipe to the stopped ffmpeg. Python reports those here.
+    monkeypatch.setattr(sys, "unraisablehook", lambda u: errors.append(u.exc_value))
+    monkeypatch.setattr(youtube, "stream_command", lambda args, fmt: ENDLESS_AUDIO)
+    source = botmod.YtDlpAudio(Song(title="x", url="https://www.youtube.com/watch?v=x", info=FAKE_INFO))
+    source.read()
+    time.sleep(0.3)                                    # Discord stops reading: ffmpeg's output backs up
+    assert source._pipe_writer_thread is None          # no Python thread between yt-dlp and ffmpeg
+    started = time.monotonic()
+    source.cleanup()
+    assert time.monotonic() - started < 1.0, "skip waited on a stuck thread"
+    del source
+    import gc
+    gc.collect()                                       # when leftover pipes would complain
+    time.sleep(0.2)
+    assert errors == []
+
+
+@needs_ffmpeg
+def test_skipping_stops_the_yt_dlp_download(botmod, monkeypatch):
+    # A download that never ends, like a long song being skipped part way.
+    endless = [sys.executable, "-c", "import sys\nwhile True: sys.stdout.buffer.write(bytes(65536))"]
+    monkeypatch.setattr(youtube, "stream_command", lambda args, fmt: endless)
+    song = Song(title="x", url="https://www.youtube.com/watch?v=karma", info=FAKE_INFO)
+    source = botmod.YtDlpAudio(song)
+    proc, path = source._ytdlp, source._info_path
+    source.read()                                                 # playing
+    source.cleanup()
+    assert proc.poll() is not None, "yt-dlp is still running after the song ended"
+    assert not os.path.exists(path)
+    source.cleanup()                                              # a second cleanup is harmless
+
+
+def test_skipping_stops_yt_dlp_before_ffmpeg(botmod, monkeypatch):
+    # Seen live: stopping ffmpeg first left yt-dlp writing into a dead pipe for
+    # a moment, and it printed "ERROR: unable to write data: Broken pipe".
+    order = []
+    monkeypatch.setattr(youtube, "stream_command", lambda args, fmt: ENDLESS_AUDIO)
+    real_close = youtube.close_stream
+    monkeypatch.setattr(youtube, "close_stream",
+                        lambda proc, path: (order.append("yt-dlp"), real_close(proc, path)))
+    source = botmod.YtDlpAudio(Song(title="x", url="https://www.youtube.com/watch?v=x", info=FAKE_INFO))
+    ffmpeg = source._process
+    source.read()
+    real_kill = ffmpeg.kill
+    monkeypatch.setattr(ffmpeg, "kill", lambda: (order.append("ffmpeg"), real_kill()))
+    source.cleanup()
+    assert order[:2] == ["yt-dlp", "ffmpeg"]
+    source.cleanup()                                   # discord.py may call it again: harmless
+
+
+def test_yt_dlp_is_not_hit_by_ctrl_c(monkeypatch):
+    # Ctrl+C goes to the bot, which stops yt-dlp itself; otherwise yt-dlp also
+    # got it and printed "ERROR: Interrupted by user".
+    seen = {}
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: seen.update(kw) or object())
+    youtube.open_stream(Song(title="x", url="https://www.youtube.com/watch?v=x"), fresh=True)
+    assert seen.get("start_new_session") is True
+
+
+def test_image_has_a_javascript_runtime_for_yt_dlp():
+    # Without Deno and yt-dlp-ejs, yt-dlp falls back to clients whose links
+    # YouTube refuses at random (seen live: 403s on c=VISIONOS links).
+    import os
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, "requirements.txt")) as f:
+        reqs = f.read().splitlines()
+    assert any(r.startswith("deno==") for r in reqs)
+    assert any(r.startswith("yt-dlp[default]==") for r in reqs)
+    with open(os.path.join(root, "start.sh")) as f:
+        assert '"yt-dlp[default]"' in f.read(), "start.sh must upgrade yt-dlp together with yt-dlp-ejs"

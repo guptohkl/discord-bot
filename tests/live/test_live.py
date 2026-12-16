@@ -8,7 +8,6 @@ plays through ffmpeg. No Discord connection is made.
 """
 import os
 import shutil
-import subprocess
 
 import pytest
 from dotenv import load_dotenv
@@ -291,13 +290,27 @@ async def test_playlist_link(yt):
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
-async def test_stream_actually_plays_through_ffmpeg(yt):
-    """End to end minus Discord: resolve a stream and decode 3 seconds of it."""
-    song = Song(title="x", url=RICK_URL)
+@pytest.mark.parametrize("fresh", [False, True], ids=["normal start", "retry from scratch"])
+@pytest.mark.parametrize("attempt", range(3))
+async def test_song_actually_plays(yt, attempt, fresh):
+    """The bot's real playback path, minus Discord: yt-dlp downloads the song
+    and pipes it into ffmpeg; we read 3 seconds of the audio Discord would get.
+    (ffmpeg fetching YouTube's links itself was refused 15 times out of 15.)"""
+    import bot
+    song = Song(title="Never Gonna Give You Up", url=RICK_URL)
     await yt.resolve(song)
-    assert song.stream_is_fresh()
-    result = subprocess.run(
-        ["ffmpeg", "-v", "error", "-reconnect", "1", "-reconnect_streamed", "1",
-         "-reconnect_delay_max", "5", "-i", song.stream_url, "-t", "3", "-vn", "-f", "null", "-"],
-        capture_output=True, text=True, timeout=90)
-    assert result.returncode == 0, result.stderr[-500:]
+    song.retried = fresh
+    source = bot.YtDlpAudio(song)
+    try:
+        frames = [source.read() for _ in range(150)]
+    finally:
+        source.cleanup()
+    assert all(len(f) == 3840 for f in frames), "audio stopped early: see the yt-dlp error above"
+    assert any(any(f) for f in frames), "only silence came through"
+
+
+def test_yt_dlp_has_its_javascript_runtime():
+    """Deno and yt-dlp-ejs present: yt-dlp can pass YouTube's checks properly."""
+    import importlib.util
+    assert importlib.util.find_spec("yt_dlp_ejs"), "yt-dlp-ejs is not installed"
+    assert shutil.which("deno"), "deno is not on PATH"

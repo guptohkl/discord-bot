@@ -19,7 +19,7 @@ Commands are unchanged, plus one new one (`/album`). Everything behind them was 
 | `start.sh` | Container entry point: upgrades yt-dlp and ytmusicapi, then starts the bot. |
 | `unraid/` | The Unraid template and `SETUP.md`, the install guide to give people. |
 | `.github/workflows/build.yml` | Builds, tests and publishes the image on every push to `main`. |
-| `tests/` | 242 offline tests. `tests/live/` holds 46 checks against the real services. |
+| `tests/` | 252 offline tests. `tests/live/` holds 52 checks against the real services. |
 
 Delete `musicbrainz.py` (the old client). The `MUSICBRAINZ_*` variables in `.env` are still used: they identify the bot to MusicBrainz, which is now the mixtape fallback for `/album`.
 
@@ -128,15 +128,19 @@ The log lists every setting at startup (the token only as `(set)`).
 
 **Updating yt-dlp and ytmusicapi.** Both read YouTube's pages and break when YouTube changes them. The container upgrades them every time it starts (`start.sh`), so restarting the container picks up their fixes without a new image. If PyPI can't be reached, it starts with the versions already in the image.
 
+**YouTube's JavaScript checks.** The image includes Deno, a JavaScript engine, and yt-dlp's `yt-dlp-ejs` scripts (pulled in by `yt-dlp[default]`). yt-dlp needs both to pass YouTube's checks the way a browser does. Without them it falls back to imitating phone and headset apps, which YouTube trusts less. `start.sh` upgrades `yt-dlp[default]` rather than plain `yt-dlp`, because each yt-dlp version only accepts its matching `yt-dlp-ejs`. Deno is pinned in `requirements.txt` and only changes when that pin is bumped. It adds roughly 100 MB to the image.
+
+**How songs are played.** yt-dlp does the downloading and pipes the audio into ffmpeg, which turns it into what Discord plays (`YtDlpAudio` in `bot.py`). ffmpeg used to fetch YouTube's links itself, until YouTube started refusing that (measured in December 2026: 0 of 15 tries, against 15 of 15 when yt-dlp downloads). Normally yt-dlp is handed the song details the bot already fetched, so the song starts quickly. If a song still fails within 15 seconds of starting, the bot retries it once with yt-dlp fetching everything from scratch, without posting anything; only a second failure is reported in Discord. When a song ends or is skipped, its yt-dlp download is stopped and its temp file removed.
+
 **Rolling back.** Edit the container and change the Repository to a dated version (`ghcr.io/guptohkl/discord-bot:2026.12.16-abc1234`; the list is on the package page on GitHub). Change it back to `:latest` to resume updates.
 
 **Running a local build.** `docker-compose.yml` still builds and runs the bot from your own copy of the code, for development.
 
 ## Tests
 
-**Offline (`python -m pytest`)** - 242 tests, about a second, no network, no token. Deezer, iTunes, MusicBrainz, YouTube Music, YouTube and the Discord voice connection are replaced with fakes that answer in the real response shapes. Covers every command end to end, the matching rules, autoplay, album playback order, stream refresh, failure handling and the fallbacks.
+**Offline (`python -m pytest`)** - 252 tests, about a second, no network, no token. Deezer, iTunes, MusicBrainz, YouTube Music, YouTube and the Discord voice connection are replaced with fakes that answer in the real response shapes. Covers every command end to end, the matching rules, autoplay, album playback order, stream refresh, failure handling and the fallbacks.
 
-**Live (`--live tests/live`)** - 46 checks against the real services: recognition of 13 messy song queries and 5 albums, each provider on its own, YouTube Music radio and Deezer artist radio, YouTube search shape, that the picked video is within 15 seconds of the real track length, link and playlist handling, and decoding 3 seconds of a real stream through ffmpeg. Run them from your own copy of the code before pushing anything that changes recognition or recommendations.
+**Live (`--live tests/live`)** - 52 checks against the real services: recognition of 13 messy song queries and 5 albums, each provider on its own, YouTube Music radio and Deezer artist radio, YouTube search shape, that the picked video is within 15 seconds of the real track length, link and playlist handling, and decoding 3 seconds of a real stream through ffmpeg. Run them from your own copy of the code before pushing anything that changes recognition or recommendations.
 
 **Diagnose** - when the bot picks something odd. From your own copy of the code (with the `.venv` active), or inside the running container on Unraid with `docker exec discord-music-bot` in front:
 

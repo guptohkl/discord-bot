@@ -89,6 +89,10 @@ class Song:
     stream_url: str | None = None
     stream_fetched_at: float = 0.0
     source: str = "youtube"
+    # yt-dlp's full result for this video. yt-dlp is handed it again to do the
+    # actual download (see youtube.open_stream), so it isn't extracted twice.
+    info: dict | None = field(default=None, repr=False)
+    retried: bool = False             # already retried once after failing to start
     lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
 
     # -- constructors -------------------------------------------------------
@@ -115,6 +119,7 @@ class Song:
         if info.get("url"):
             self.stream_url = info["url"]
             self.stream_fetched_at = time.time()
+            self.info = info
         if info.get("duration"):
             self.duration = int(info["duration"])
         if info.get("title"):

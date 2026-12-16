@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import random
 import sys
 
@@ -29,12 +30,53 @@ PLAYLIST_SEED_SCAN = 8     # playlist entries checked when looking for autoplay 
 MAX_SEEDS = 3              # tracks used to seed autoplay for albums/playlists
 
 
+class YtDlpAudio(discord.FFmpegPCMAudio):
+    """One song for Discord: yt-dlp downloads it (the way YouTube accepts) and
+    its output is wired straight into ffmpeg, which turns it into the audio
+    Discord plays.
+
+    The two are connected by an operating-system pipe, not by discord.py's
+    usual Python thread that copies data from one to the other. That thread
+    tripped over the pipes whenever a song was skipped (tracebacks in the
+    log, two-second stalls), so it is never started.
+    """
+
+    def __init__(self, song):
+        # A song being retried after failing at once gets the from-scratch path.
+        self._ytdlp, self._info_path = youtube.open_stream(song, fresh=song.retried)
+        try:
+            # FFmpegAudio rather than FFmpegPCMAudio's own __init__: the same
+            # ffmpeg settings, but ffmpeg reads yt-dlp's output directly.
+            discord.player.FFmpegAudio.__init__(
+                self, "-", executable="ffmpeg",
+                args=["-i", "-",                                       # read from yt-dlp
+                      "-f", "s16le", "-ar", "48000", "-ac", "2",         # what Discord expects
+                      "-loglevel", "warning", "-blocksize", str(self.BLOCKSIZE),
+                      "-vn", "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",     # audio only, even volume
+                      "pipe:1"],
+                stdin=self._ytdlp.stdout)
+        except Exception:
+            youtube.close_stream(self._ytdlp, self._info_path)
+            raise
+        finally:
+            # ffmpeg holds the pipe now. Dropping our copy means that if ffmpeg
+            # stops, yt-dlp is told at once instead of writing into nothing.
+            self._ytdlp.stdout.close()
+
+    def cleanup(self):
+        # yt-dlp first: it's the one writing, so stopping it first means it
+        # never writes into an ffmpeg that's already gone (which made it print
+        # "ERROR: unable to write data: Broken pipe" on some skips).
+        proc, path = self._ytdlp, self._info_path
+        self._ytdlp = self._info_path = None
+        try:
+            youtube.close_stream(proc, path)        # stops yt-dlp, removes its temp file
+        finally:
+            super().cleanup()                       # stops ffmpeg
+
+
 def make_audio_source(song):
-    return discord.FFmpegPCMAudio(
-        song.stream_url,
-        before_options='-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5',
-        options='-vn -af "loudnorm=I=-16:TP=-1.5:LRA=11"'
-    )
+    return YtDlpAudio(song)
 
 
 # CLIENTS - tests replace the attributes on `services` with fakes
@@ -577,6 +619,11 @@ async def help(ctx):
 
 def main():
     """Check the settings, then connect. Exits with a plain-English reason if it can't."""
+    # discord.py logs two lines every time a song ends or is skipped ("ffmpeg
+    # process ... has not terminated", "should have terminated with -9"): that's
+    # it stopping ffmpeg on purpose, not a problem. Its real warnings and
+    # errors still show.
+    logging.getLogger("discord.player").setLevel(logging.WARNING)
     if not config.report(CONFIG):
         print("[config] Fix the setting(s) above (in Unraid: Docker tab > the bot > Edit), then start it again.")
         sys.exit(1)
